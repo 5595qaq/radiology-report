@@ -2,7 +2,7 @@
 
 放射科醫師輸入「關鍵字＋勾選」，系統產生胸部 CT 報告草稿（自由文字的 FINDINGS／IMPRESSION，以及肺癌勾選表），醫師審閱後複製貼回院內報告系統。系統只產生草稿，不判讀影像、不自動簽發。
 
-完整需求見 `docs/spec.md`；實作順序見 `docs/tasks.md`。動工前先讀這兩份。
+完整需求見 `docs/spec.md`；實作順序見 `docs/tasks.md`；已定案的決策見 `docs/decisions.md`，風險見 `docs/risks.md`。動工前先讀這四份，不要推翻 `decisions.md` 裡的決定。
 
 ## 技術架構
 
@@ -66,3 +66,9 @@ uvicorn app.main:app --reload
 - `tests/staging_cases.csv` 與其他測試的預期答案：測試沒過要改程式，不是改答案
 - `docs/spec.md` 的需求內容：發現規格有問題，寫進「待醫師確認」並告知人
 - 不要直接 commit 到 main，也不要自行合併
+
+### 決策與風險的維護
+
+- 做了技術決定（換套件、改架構、改資料格式），在 `docs/decisions.md` 最上面新增一列，和程式碼放在同一個 PR。
+- 推翻舊決定時新增一列並寫明取代哪一項，不刪除舊列。
+- 發現新風險時更新 `docs/risks.md`。
