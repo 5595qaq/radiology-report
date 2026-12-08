@@ -10,6 +10,15 @@
 
 `data/samples/free_text/` 的 20 份報告已移除檢查單號與醫師簽名；`data/samples/lung_form/` 的兩份勾選表範例不含病人識別資料。新增樣本前請先去識別化。
 
+## 開發環境（Dev Container）
+
+1. 安裝 Docker Desktop、VS Code 與 Dev Containers 擴充套件。
+2. 在主機（不是容器裡）安裝 Ollama 並下載模型；容器會經由 `http://host.docker.internal:11434` 呼叫它。
+3. 用 VS Code 開啟此資料夾，執行「Dev Containers: Reopen in Container」，套件會自動安裝。
+4. 在容器內執行下面的指令。
+
+正式部署在 Mac mini 上直接執行，不使用容器（見 `docs/spec.md`「部署架構」）。
+
 ## 執行
 
 ```
