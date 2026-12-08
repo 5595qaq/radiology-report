@@ -1,0 +1,35 @@
+# 一致性與拼字檢查用的規則資料（F6、F7）
+
+lobes:
+  RUL: right upper lobe
+  RML: right middle lobe
+  RLL: right lower lobe
+  LUL: left upper lobe
+  LLL: left lower lobe
+  Lingula: left lingular segment
+
+# 從現有 20 份報告找到的錯字 → 建議改法
+misspellings:
+  plaues: plaques
+  brochiectasis: bronchiectasis
+  recticular: reticular
+  inflammatoy: inflammatory
+  stabel: stable
+  comapring: comparing
+  chnage: change
+  ostelytic: osteolytic
+  usualy: usual
+  idiopatic: idiopathic
+  greast: great
+  pancrease: pancreas
+  juxtapleura: juxtapleural
+  sigmoidectom: sigmoidectomy
+
+# 日期一律輸出為 YYYY/MM/DD；以下是現有報告出現過、要能辨識並轉換的寫法
+date_formats_seen:
+  - "2023/12/18"
+  - "2023.12./14"
+  - "2023/6/29"
+  - "2023/03"        # 只有年月：無法補日，提醒醫師
+
+report_char_limit: 4000

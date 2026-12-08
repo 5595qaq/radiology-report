@@ -1,0 +1,117 @@
+# 需求規格（開發用精簡版）
+
+完整版（含分析過程、決策紀錄、風險清單）在 Claude 文件「影像報告自動產生：示範模板與規格確認」。本檔只保留開發需要的內容。
+
+## 目標
+
+減少醫師撰寫胸部 CT 報告的時間，並避免套用模板時漏改造成的前後不一致。報告一律由醫師審閱後簽發。
+
+## 範圍
+
+第一版只做胸部 CT（含／不含顯影）。不做：其他部位、MRI、影像判讀、串接報告系統（改用複製貼上）、自動簽發、模型微調。
+
+## 報告格式（醫師依臨床情境選擇）
+
+| 格式 | 臨床情境 | 設定檔 |
+| --- | --- | --- |
+| A | 肺癌追蹤（含術後） | `config/formats/A.yaml` |
+| B | 非肺癌的癌症追蹤（含術後） | `config/formats/B.yaml` |
+| C | GGO 追蹤 | `config/formats/C.yaml` |
+| D | 結節（非 GGO）追蹤 | `config/formats/D.yaml` |
+| E | 自由格式（多處異常） | `config/formats/E.yaml` |
+
+規則：
+- 沒輸入的段落套用該格式的正常句（逐字）。
+- 有異常的肺葉在 A、C 格式中各自成一段，放在 Findings 最前面。
+- Impression：把異常逐條編號重寫，最重要的放第一條。
+
+## 關鍵字輸入格式
+
+```
+格式: A
+CMP: 2023/12/18
+RUL: post-op thickening + stitches, stable
+LLL: part solid nodule 16.3mm, prev 35mm, response
+other: internal fixation plate, L clavicle
+rec: biopsy or imaging 3m
+```
+
+| 寫法 | 意思 |
+| --- | --- |
+| `格式:` | A–E |
+| `CMP:` | 比較的舊片日期，輸出統一為 YYYY/MM/DD |
+| `RUL:`、`LLL:`… | 異常所在肺葉 |
+| `prev 35mm` | 舊片大小 |
+| `rec:` | 建議與追蹤時間 |
+
+## 肺癌勾選表
+
+- 高度懷疑肺癌時，附在自由文字後面。原文模板：`data/templates/lung_form.txt`（佔位符：`{imaging_date}`、`{size_cm}`、`{tnm}`）。
+- 範例：`data/samples/lung_form/`。
+- IMP 由勾選結果自動帶入 T／N／M，並加上總分期。建議句型（待醫師確認）：
+  `Lung cancer, preliminary imaging staging T4N2bM1c1, stage IVB (AJCC 9th edition).`
+- 修訂分期（胸腔聯合討論會後）：修訂版放上面，標題加註 `( revised staging after {date} chest conf meeting)`，原版保留在下面。取消的選項要印成 `□`（現有範例中被直接刪掉方框，是要避免的錯誤）。
+
+## 總分期（AJCC／IASLC 第 9 版）
+
+- M1a、M1b → IVA；M1c1、M1c2 → IVB（不看 T、N）。
+- M0 時：
+
+| T \ N | N0 | N1 | N2a | N2b | N3 |
+| --- | --- | --- | --- | --- | --- |
+| T1mi、T1a | IA1 | IIA | IIB | IIIA | IIIB |
+| T1b | IA2 | IIA | IIB | IIIA | IIIB |
+| T1c | IA3 | IIA | IIB | IIIA | IIIB |
+| T2a | IB | IIB | IIIA | IIIB | IIIB |
+| T2b | IIA | IIB | IIIA | IIIB | IIIB |
+| T3 | IIB | IIIA | IIIA | IIIB | IIIC |
+| T4 | IIIA | IIIA | IIIB | IIIB | IIIC |
+
+- Tis N0 M0 → 0；TX N0 M0 → Occult carcinoma。
+- 其他資訊不足的情況回傳錯誤。完整測試案例：`tests/staging_cases.csv`。
+- T 分期取所有勾選條件中最高者（例如 5.1 cm 為 T3，另勾 T4 條件 → T4）。
+- 依大小建議 T 類別時（T1a ≤1、T1b >1–2、T1c >2–3、T2a >3–4、T2b >4–5、T3 >5–7、T4 >7 cm），與勾選不符只提醒，不自動改。
+
+## 一致性檢查（F6）
+
+產生或貼入報告後檢查下列項目，有出入就標示：
+
+1. Findings 與 Impression 的肺葉、大小、日期一致
+2. 左右側一致
+3. 段落標題的肺葉與內容一致
+4. 同一病灶前後描述一致（例如 suspicious meta 與 indeterminate）
+5. 勾選表 Location 與 Findings 的肺葉一致
+6. 勾選的 N 分期在文字中有淋巴結描述
+7. M1c 已細分為 M1c1／M1c2
+8. IMP 的 T／N／M 與勾選一致
+9. 肺葉縮寫有效（見 `config/checks.yaml`）
+
+現有範例中可用來驗證的錯誤：report_01、08、11、14、19（見 `data/samples/free_text/`）、`lung_form/example_with_free_text.txt`。
+
+## 功能需求
+
+| 編號 | 功能 | 驗收標準 | 優先 |
+| --- | --- | --- | --- |
+| F1 | 選格式並產生正常段落 | 未輸入的段落與設定檔正常句逐字相同 | 必要 |
+| F2 | 異常關鍵字寫成句子（LLM） | 每句對得回一個關鍵字；不出現關鍵字以外的部位、大小、日期 | 必要 |
+| F3 | 產生 Impression | 每個異常都出現；部位、大小、日期與 Findings 相同 | 必要 |
+| F4 | 輸出肺癌勾選表 | 與 `lung_form.txt` 逐字一致（含 ■□、縮排、CRLF） | 必要 |
+| F5 | T／N／M 與總分期 | `tests/staging_cases.csv` 全部通過 | 必要 |
+| F6 | 一致性檢查 | 上述範例錯誤全部能偵測 | 必要 |
+| F7 | 拼字與日期格式 | 日期統一為 YYYY/MM/DD；`checks.yaml` 錯字可偵測 | 重要 |
+| F8 | 字數提醒 | 超過 4000 字提醒 | 重要 |
+| F9 | 由關鍵字預先勾選 | 部位、大小、轉移自動預勾，醫師可改 | 加分 |
+| F10 | 記錄醫師修改 | 去識別化後保存修改前後 | 加分 |
+| F11 | 修訂分期 | 複製原勾選表修改；加註修訂日期與來源；取消項印 □；重新產生 IMP 與總分期 | 重要 |
+
+功能編號與優先順序可能依醫師意見調整（醫師希望最常用的編在 F1–F4，含義待確認）。
+
+## 待醫師確認
+
+- 格式與段落結構是否一一對應（report_05、07、10、13 的分類）
+- F1–F4 是指功能優先順序還是鍵盤快捷鍵（報告系統已用 F2 存檔、F9 暫存）
+- 系統能否依開單資訊自動預選格式
+- 標準句可否順便修正文法
+- 修訂分期兩份勾選表超過 4000 字時怎麼處理；修訂版是否也要 IMP 行
+- IMP 加總分期的實際句型
+- Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設

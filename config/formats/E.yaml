@@ -1,0 +1,15 @@
+# 格式 E：自由格式
+# 多處異常（肺炎、纖維化、空洞、多發結節…）時使用，依病灶逐段描述，沒有固定正常句。
+# 範例：report_06、report_08、report_09
+id: E
+name: 自由格式
+
+header:
+  - title: "Procedure"
+    default: "Non-contrast CT of the Chest"
+
+findings:
+  free: true
+
+impression:
+  numbered: true

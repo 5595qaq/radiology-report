@@ -1,0 +1,26 @@
+# 格式 C：GGO 追蹤
+# 段落結構沿用醫師原本的「單一病灶追蹤」寫法（範例：report_11、report_12、report_18、report_19）
+# 注意：report_07 是非 GGO 的胸膜旁結節，卻用了這個結構，分類待醫師確認。
+id: C
+name: GGO 追蹤
+
+header:
+  - title: "Study Type"
+    default: "Non-Contrast CT of the Chest"
+
+findings:
+  - key: abnormal_lobes
+    dynamic: true
+  - key: mediastinum_hila_pleura
+    title: "Mediastinum ,Hila and Pleura"
+    normal: "No significant lymphadenopathy is observed in the mediastinum or hila. The heart size is within normal limits. No pleural effusion or pneumothorax is observed."
+  - key: bones_soft_tissues
+    title: "Bones and Soft Tissues"
+    normal: "No acute osseous abnormalities or significant soft tissue findings."
+
+impression:
+  numbered: true
+
+phrases:
+  stable_ggo: "A ground-glass opacity (GGO) measuring {size_mm} mm is noted in the {lobe_abbr}. There has been no change in the size or appearance of this GGO compared to the previous CT scan performed in {cmp_date}. This stability suggests a benign etiology, though continued monitoring is advised."
+  stable_ggo_impression: "Stable GGO measuring {size_mm} mm in the {lobe_abbr} with no change since the previous CT scan in {cmp_date}."

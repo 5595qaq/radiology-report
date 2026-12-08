@@ -1,0 +1,78 @@
+
+CT chest with contrast
+
+
+
+FINDINGS:
+
+An irregular mass-like consolidation with central cavitation is noted involving the RML and RLL, accompanied by architectural distortion, volume loss, surrounding fibrosis, and traction bronchiectasis, likely reflecting tumor infiltration with post-obstructive change. 
+An area of ground-glass opacity is identified in the left lingular segment,suspicious meta. 
+No pleural effusion is seen.
+
+
+Multiple T-L spine ostelytic and osteosclerotic chnage,likely meta.
+
+IMPRESSION:
+
+1.
+Cavitary mass-like consolidation in RML/RLL, highly suspicious for primary bronchogenic carcinoma.
+
+
+Recommend tissue biopsy, comparison with prior imaging, and staging PET-CT.
+2.Lingular GGO, indeterminate.
+
+3. T-L spine multiple metastasis.
+
+Imaging Report Form for the Lung Cancer 肺癌
+1. Imaging Date: 2026/09/30 Date of examination(Y/M/D)
+   Imaging Modality: Imaging by ■CT scan □MRI
+   Imaging Protocol: ____ 
+2. Tumor Location/Size
+   Location: □Right upper lobe □Right middle lobe ■Right lower lobe □Left upper lobe □Left lower lobe □Other: ____ 
+   Size: □Non-measurable ■Measurable: 5.1 cm (greatest dimension)
+3. Tumor Invasion (T Classification)
+    □Tx: Primary tumor cannot be assessed
+    □T0: No evidence of primary tumor
+    □Tis: Carcinoma in situ
+   T1:
+    □T1mi: Minimally invasive adenocarcinoma (<=3 cm with <=5 mm invasion) 
+    □T1a: Tumor <=1 cm or any size limited to the bronchial wall
+    □T1b: Tumor >1 cm but <=2 cm
+    □T1c: Tumor >2 cm but <=3 cm
+   T2:
+    □T2a: Tumor >3 cm but <=4 cm, or invades visceral pleura, an adjacent lobe, or involves main bronchus
+           (not including carina), or causes atelectasis/pneumonitis extending to hilar region
+    □T2b: Tumor >4 cm but <=5 cm, with similar features as T2a
+   T3:
+    □Tumor >5 cm but <=7 cm
+    □Invades parietal pleura, chest wall, phrenic nerve, pericardium, azygos vein, thoracic nerve roots 
+      (T1, T2), or stellate ganglion
+    □Separate tumor nodule(s) in the same lobe
+   T4:
+    □Tumor >7 cm
+    □Invades mediastinum, thymus, trachea, carina, recurrent laryngeal nerve, vagus nerve, esophagus,
+      diaphragm, heart, great vessels, vertebral body, spinal canal, cervical nerve roots, or brachial plexus
+    ■Separate tumor nodule(s) in a different ipsilateral lobe
+4. Regional Lymph Nodal involvement (N Classification)
+    □NX: Regional lymph nodes cannot be assessed
+    □N0: No tumor involvement of regional lymph node
+    □N1: Tumor involvement of ipsilateral peribronchial, hilar, or intrapulmonary lymph nodes
+    □N2: Tumor involvement of ipsilateral mediastinal or subcarinal lymph nodes
+      □N2a: Single N2 station involvement
+      ■N2b: Multiple N2 station involvement
+    □N3: Tumor involvement of contralateral mediastinal, contralateral hilar, ipsilateral/contralateral
+          supraclavicular, or scalene lymph nodes
+5. Distant Metastasis (M Classification)
+    □M0: No distant metastasis
+      M1: Distant metastasis
+      □M1a: Metastasis in pleural/pericardial nodules, malignant pleural/pericardial effusion, or
+        separate tumor nodule(s) in contralateral lobe
+      □M1b: Single extrathoracic metastasis in a single organ system
+      ■M1c: Multiple extrathoracic metastases
+        □M1c1: Metastases in a single organ system
+        □M1c2: Metastases in multiple organ systems
+6. Other findings:
+  
+= = = = = =
+IMP:
+Lung cancer, preliminary imaging staging T4N2bM1c (AJCC 9th edition).

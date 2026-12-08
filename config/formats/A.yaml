@@ -1,0 +1,42 @@
+# 格式 A：肺癌追蹤（含術後）
+# 段落結構沿用醫師原本的「術後追蹤」寫法（範例：report_01、report_14、report_16）
+# 正常句為醫師原文，請勿改寫；要修改請先和醫師確認。
+id: A
+name: 肺癌追蹤（含術後）
+
+header:
+  - title: "Clinical Information"
+    default: "Follow-up for post-operative changes and assessment of lung pathology."
+  - title: "Technique"
+    default: "Non-contrast axial images of the chest were obtained."
+
+findings:
+  # 有異常的肺葉各自成一段，放在最前面；標題用肺葉全名，例如 "Right Upper Lobe"
+  - key: abnormal_lobes
+    dynamic: true
+  - key: comparison
+    title: "Comparison"
+    # {cmp_date}、{stable_items} 由輸入帶入
+    template: "Comparing with the previous study from {cmp_date}, the {stable_items} appear stable. No new abnormalities or significant interval changes are observed."
+  - key: other_lung_fields
+    title: "Other Lung Fields"
+    normal: "No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields."
+  - key: mediastinum_hila
+    title: "Mediastinum and Hila"
+    normal: "No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable."
+  - key: pleura_chest_wall
+    title: "Pleura and Chest Wall"
+    normal: "No pleural effusions or pneumothoraces. The chest wall appears intact without masses or deformities."
+
+impression:
+  numbered: true
+
+recommendation:
+  title: "Recommendation"
+  # {months} 由輸入帶入
+  default: "Continue clinical follow-up. Another imaging study may be warranted in {months} months."
+
+# 常用異常句型（醫師原文）
+phrases:
+  post_op_change: "There is focal interlobular thickening over the {lobe}. Adjacent to this area, surgical stitches are visualized, consistent with previous operative intervention."
+  post_op_impression: "Focal interlobular thickening with adjacent surgical stitches in the {lobe}, consistent with post-operative changes. This appears stable when compared to the prior study from {cmp_date}."

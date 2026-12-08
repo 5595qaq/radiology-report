@@ -1,0 +1,43 @@
+# 格式 D：結節（非 GGO）追蹤
+# 段落結構沿用醫師原本的「編號式」寫法（範例：report_04、report_20）
+# 注意：report_05、report_10、report_13 也用這個結構，但不是結節追蹤，分類待醫師確認。
+id: D
+name: 結節（非 GGO）追蹤
+
+header:
+  - title: "CLINICAL INFORMATION"
+    default: "{clinical_info}"
+  - title: "Technique"
+    default: "Axial imaging of the chest was obtained without contrast."
+
+findings:
+  numbered: true          # 段落標題加編號：1.Lungs、2,Mediastinum…（醫師原文第 2 項用逗號，待確認是否統一）
+  sections:
+    - key: lungs
+      title: "Lungs"
+      normal: null        # 一定會有結節描述
+    - key: mediastinum
+      title: "Mediastinum"
+      normal: "Lymph Nodes:no mediastinum enlarged L.Ns."   # 醫師原文；是否修正文法待確認
+    - key: vessels
+      title: "Vessels"
+      normal: "unremarkable."
+    - key: pleural_spaces
+      title: "Pleural Spaces"
+      normal: "No pleural effusion or thickening."
+    - key: heart_great_vessels
+      title: "Heart & Great Vessels"
+      normal: "The heart is normal in size. No pericardial effusion."
+    - key: bones_soft_tissue
+      title: "Bones & Soft Tissue"
+      normal: "No significant osseous lesions or soft tissue masses."
+    - key: others
+      title: "Others"
+      normal: null        # 選填，例如 "liver,spleen,kidneys and pancreas unremarkable."
+      optional: true
+
+impression:
+  numbered: true
+
+phrases:
+  small_nodule_followup: "follow-up in 12 months may be appropriate to confirm stability."

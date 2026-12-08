@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.env
+logs/
+# 未去識別化的原始資料不要放進版本控制
+data/raw/
