@@ -1,6 +1,9 @@
 name: test
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 jobs:
   test:
@@ -13,4 +16,17 @@ jobs:
       - run: pip install -r requirements.txt
       # 不跑需要 Ollama 的 LLM 測試（標記為 llm）；
       # 還沒有任何測試時 pytest 回傳 5，視為通過
+      - run: pytest -m "not llm" || [ $? -eq 5 ]
+
+  # 正式環境是 Mac mini（macOS），每個 PR 也在 macOS 上測一次。
+  # 私人 repo 的 macOS 執行時間以 10 倍計費，所以只在 PR 時跑。
+  test-macos:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
       - run: pytest -m "not llm" || [ $? -eq 5 ]

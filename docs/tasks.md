@@ -23,7 +23,7 @@
    > 以原勾選結果為基礎修改，輸出「修訂版在上、原版在下」，標題加註修訂日期。用 `data/samples/lung_form/example_revised_staging.txt` 對照，但取消的選項一律印 □。
 
 7. **最小前端**
-   > 在 `web/` 做一個單頁：勾選表的勾選介面、即時預覽輸出文字、字數顯示、複製按鈕。
+   > 在 `web/` 做一個單頁：勾選表的勾選介面、即時預覽輸出文字、字數顯示、複製按鈕。複製按鈕先用 `navigator.clipboard`，不可用時（非 HTTPS）改用 `document.execCommand('copy')`；複製出的文字須保留 CRLF。驗收時要從另一台電腦以 `http://<IP>` 開啟並實際貼上測試（見 docs/spec.md「部署架構」）。
 
 ## 第二週：自由文字報告
 

@@ -11,7 +11,8 @@
 - LLM：本機 Ollama（7–8B，4-bit），由後端以 HTTP 呼叫，要求 JSON 格式輸出
 - 前端：`web/` 內的單頁 HTML + JavaScript，由 FastAPI 提供
 - 測試：pytest
-- 部署：院內 Mac mini，本機執行，院內電腦用瀏覽器開啟
+- 部署（架構 A）：FastAPI 與 Ollama 都在院內 Mac mini 上直接執行（不用容器）；醫師電腦只用瀏覽器開啟。Ollama 只聽 `127.0.0.1`，不對院內網路開放。詳見 `docs/spec.md`「部署架構」
+- 開發環境：VS Code Dev Container（`.devcontainer/`，Python 3.11）；Ollama 裝在主機上，容器經由 `OLLAMA_URL`（預設 `http://host.docker.internal:11434`）呼叫。程式一律從環境變數 `OLLAMA_URL` 讀取位址，不寫死
 
 ## 資料夾結構
 
@@ -31,7 +32,7 @@ docs/           規格與任務
 2. **LLM 不得加入關鍵字沒有的部位、大小、日期或發現。** LLM 輸出後必須用程式逐句比對關鍵字，對不上就標示給醫師。
 3. **輸出格式要和報告系統逐字一致**：
    - 勾選表以 `data/templates/lung_form.txt` 為準，勾選用 `■`、未勾用 `□`，未勾的選項也要印出，縮排不可改。
-   - 換行用 CRLF（`\r\n`），因為醫師提供的原文是 CRLF。
+   - 換行用 CRLF（`\r\n`），因為醫師提供的原文是 CRLF。git 內的檔案一律存成 LF（`.gitattributes`），所以讀檔後要由程式把輸出轉成 `\r\n`，不可依賴檔案本身的換行；測試比對範例檔時也先把範例換行轉成 `\r\n`。
    - 一份報告上限 4000 字，超過要提醒。
 4. **`config/` 內的句子是醫師原文**，不要自行潤飾或修正文法；有疑問寫進 `docs/spec.md` 的待確認清單。
 5. **不得連外網、不得把報告內容寫入 log 或檔案**（除非是使用者明確要求的去識別化修改紀錄）。

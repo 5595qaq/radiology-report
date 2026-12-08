@@ -106,6 +106,35 @@ rec: biopsy or imaging 3m
 
 功能編號與優先順序可能依醫師意見調整（醫師希望最常用的編在 F1–F4，含義待確認）。
 
+## 部署架構（架構 A）
+
+```
+醫師電腦（瀏覽器）──院內網路──▶ Mac mini：FastAPI ──127.0.0.1──▶ Ollama
+```
+
+- Mac mini 執行 FastAPI 與 Ollama，直接安裝在 macOS 上，不使用容器（容器在 Mac 上用不到 GPU；省去 Docker Desktop 的記憶體與授權問題）。
+- 醫師電腦不安裝任何程式，只用瀏覽器開啟 Mac mini 上的網頁。
+- Ollama 只聽 `127.0.0.1`，不對院內網路開放（Ollama 沒有帳號密碼）。
+- FastAPI 對院內網路開放一個連接埠，以 Mac mini 防火牆限制只有醫師電腦的 IP 可連線。
+- 複製按鈕：瀏覽器的剪貼簿 API（`navigator.clipboard`）只在 HTTPS 或 `localhost` 下可用。從醫師電腦以 `http://<Mac mini IP>` 開啟時會失效，因此：
+  - 優先在 Mac mini 設定 HTTPS（自簽憑證或院內憑證），也讓關鍵字在院內網路上加密傳輸；
+  - 前端必須有備用方案（`document.execCommand('copy')`），HTTPS 未設定時仍能複製。
+- Python 版本與套件：Mac mini 以 `uv` 或 `pyenv` 安裝 Python 3.11 並使用 venv；`requirements.txt` 鎖定版本。
+- 開機自動啟動以 macOS `launchd` 設定；安裝與更新步驟待專案骨架完成後寫入 `docs/deploy.md`。
+
+開發環境：兩位開發者使用 VS Code Dev Container（`.devcontainer/`）；Ollama 裝在開發電腦主機上，容器經由環境變數 `OLLAMA_URL` 呼叫。程式一律從 `OLLAMA_URL` 讀取 Ollama 位址（Mac mini 上設為 `http://127.0.0.1:11434`）。CI 在 Ubuntu 與 macOS 各跑一次，以發現開發（Linux）與正式環境（macOS）的差異。
+
+待院內 IT 確認：
+- 兩台電腦是否在同一網段、Mac mini 能否開放一個連接埠
+- 能否在 Mac mini 安裝 HTTPS 憑證（院內是否有憑證可用）
+- 醫師電腦的作業系統、瀏覽器種類與版本
+
+## 換行
+
+- git 內的文字檔一律存成 LF（`.gitattributes`：`* text=auto eol=lf`），Windows、Dev Container、CI、Mac mini 取出的檔案都相同。
+- 報告與勾選表輸出的 CRLF 由程式產生：讀入模板後先把換行正規化，輸出時一律以 `\r\n` 連接，不依賴檔案本身的換行。
+- 測試比對範例檔（如 `data/samples/lung_form/`）時，先把範例換行轉成 `\r\n` 再逐字比對。
+
 ## 資料儲存
 
 - 不使用資料庫。報告的正本在院內報告系統；本系統每次請求即時產生草稿，不保存輸入與輸出。

@@ -1,0 +1,3 @@
+# 所有環境（Windows、Dev Container、GitHub Actions、Mac mini）取出的文字檔一律為 LF。
+# 報告與勾選表輸出的 CRLF 由程式產生，不依賴檔案本身的換行。
+* text=auto eol=lf
