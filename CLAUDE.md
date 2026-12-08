@@ -53,9 +53,10 @@ uvicorn app.main:app --reload
 | --- | --- | --- |
 | 1 | 人 | 從 `docs/tasks.md` 挑一個任務，開 branch：`git checkout -b feat/<任務名>` |
 | 2 | AI | 先寫測試，再寫程式，本機跑 `pytest` 通過 |
-| 3 | AI | commit 並 push，GitHub Actions 自動跑測試 |
-| 4 | 人 | 審查改了哪些檔案（`git diff main`），確認沒動到下方「AI 不得自行修改」的檔案 |
-| 5 | 人 | CI 綠燈且審查通過，才合併回 main |
+| 3 | AI | 開 PR 前一定要做 code review：對 `main` 的差異跑 `/code-review`，修正找到的問題後重跑 `pytest`；沒做 code review 不得開 PR |
+| 4 | AI | commit 並 push，開 PR，在描述寫明 code review 的結果（發現什麼、怎麼修、哪些不修及原因）；GitHub Actions 自動跑測試 |
+| 5 | 人 | 審查改了哪些檔案（`git diff main`），確認沒動到下方「AI 不得自行修改」的檔案 |
+| 6 | 人 | CI 綠燈且審查通過，才合併回 main |
 
 分工：寫程式、寫單元測試、修 CI 錯誤交給 AI；需求與優先順序、測試的正確答案、審查與合併、資料隱私由人負責；醫學內容由醫師確認。
 
