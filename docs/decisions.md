@@ -4,6 +4,7 @@
 
 | 日期 | 決定 | 原因 | 依據 |
 | --- | --- | --- | --- |
+| 2026/12/09 | 多人共用 Ollama 時，由後端以 `asyncio.Semaphore` 限制同時生成數（`LLM_MAX_CONCURRENT`，預設 1），排隊超過 `LLM_QUEUE_TIMEOUT` 回報忙碌、改給只有規則部分的草稿；不使用資料庫或訊息佇列；uvicorn 只開一個 worker | 單機單一行程、醫師在畫面前同步等待，不需跨重開機保存工作；資料庫佇列要把關鍵字寫入資料表，違反「不保存報告內容」；Ollama 本身已會排隊。Semaphore 只在單一行程內有效，所以限定一個 worker | 專題決定 |
 | 2026/12/08 | CI 新增 macOS 測試（只在 PR 時跑）；push 只在 main 觸發 | 正式環境是 macOS，及早發現與 Linux 的差異；私人 repo 的 macOS 時數以 10 倍計費，避免重複執行 | 專題決定 |
 | 2026/12/08 | `requirements.txt` 鎖定套件版本 | 開發（Linux 容器）與正式環境（macOS）安裝相同版本 | 專題決定 |
 | 2026/12/08 | git 內文字檔一律存 LF（`.gitattributes`），輸出 CRLF 由程式產生 | git 在不同作業系統取出的換行不同，依賴檔案換行會造成 Windows 通過、容器與 Mac mini 失敗 | 專題決定（見 spec「換行」） |
