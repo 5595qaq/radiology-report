@@ -177,3 +177,4 @@ rec: biopsy or imaging 3m
 - 修訂分期兩份勾選表超過 4000 字時怎麼處理；修訂版是否也要 IMP 行
 - IMP 加總分期的實際句型
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
+- 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
