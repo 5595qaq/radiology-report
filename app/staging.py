@@ -29,14 +29,23 @@ _ROWS = {
 # M0 時的分期表：M0_TABLE[(T, N)]
 M0_TABLE = {(t, n): s for t, row in _ROWS.items() for n, s in zip(N_COLUMNS, row)}
 
+OCCULT = "Occult carcinoma"
+# stage() 可能回傳的所有總分期
+STAGE_GROUPS = frozenset(M0_TABLE.values()) | frozenset(M1_STAGE.values()) | {"0", OCCULT}
+
 # 需細分的類別
-_SUBDIVIDE = {
+SUBDIVIDE = {
     "T1": "T1 需細分為 T1mi、T1a、T1b 或 T1c",
     "T2": "T2 需細分為 T2a 或 T2b",
     "N2": "N2 需細分為 N2a 或 N2b",
     "M1": "M1 需細分為 M1a、M1b 或 M1c",
     "M1c": "M1c 需細分為 M1c1 或 M1c2",
 }
+
+
+def unchecked(label: str) -> str:
+    """「T 未勾選」等訊息；勾選表的 IMP 也用來辨認同一則錯誤。"""
+    return f"{label} 未勾選"
 
 
 # 不分大小寫：勾選表模板印 Tx、NX，CSV 寫 TX，關鍵字可能是小寫
@@ -73,7 +82,7 @@ def _normalize(value, allowed: set[str]) -> str | None:
 
 def _t_errors(t: str, n: str) -> list[str]:
     if not t:
-        return ["T 未勾選"]
+        return [unchecked("T")]
     if t == "TX":
         # TX 只在 N0 時有分期（Occult carcinoma）；N 未勾選時先補 N
         return [] if n in ("", "N0") else ["T 無法評估"]
@@ -81,18 +90,18 @@ def _t_errors(t: str, n: str) -> list[str]:
         return ["無原發腫瘤證據"]
     if t == "Tis":
         return [] if n in ("", "N0", "NX") else ["Tis 只能搭配 N0、M0"]
-    if t in _SUBDIVIDE:
-        return [_SUBDIVIDE[t]]
+    if t in SUBDIVIDE:
+        return [SUBDIVIDE[t]]
     return []
 
 
 def _n_errors(n: str) -> list[str]:
     if not n:
-        return ["N 未勾選"]
+        return [unchecked("N")]
     if n == "NX":
         return ["N 無法評估"]
-    if n in _SUBDIVIDE:
-        return [_SUBDIVIDE[n]]
+    if n in SUBDIVIDE:
+        return [SUBDIVIDE[n]]
     return []
 
 
@@ -113,16 +122,16 @@ def stage(t, n, m) -> StageResult:
 
     if m in M1_STAGE:
         return StageResult(stage=M1_STAGE[m], errors=())  # 有 M1 時不看 T、N
-    if m in _SUBDIVIDE:
-        return StageResult(stage=None, errors=(_SUBDIVIDE[m],))  # M1 未細分：一定是 IV 期，T、N 不影響
+    if m in SUBDIVIDE:
+        return StageResult(stage=None, errors=(SUBDIVIDE[m],))  # M1 未細分：一定是 IV 期，T、N 不影響
 
-    errors = ([] if m else ["M 未勾選"]) + _t_errors(t, n) + _n_errors(n)
+    errors = ([] if m else [unchecked("M")]) + _t_errors(t, n) + _n_errors(n)
     if errors:
         return StageResult(stage=None, errors=tuple(errors))
 
     # 以下 M0，且 T、N 都已完整
     if t == "TX":
-        return StageResult(stage="Occult carcinoma", errors=())
+        return StageResult(stage=OCCULT, errors=())
     if t == "Tis":
         return StageResult(stage="0", errors=())
     return StageResult(stage=M0_TABLE[(t, n)], errors=())

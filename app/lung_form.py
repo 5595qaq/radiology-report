@@ -3,16 +3,21 @@
 以 data/templates/lung_form.txt 的原文為準：勾選的 □ 換成 ■，未勾的照樣印出，縮排與文字不改。
 模板中每個 □ 依出現順序對應 OPTIONS 的一項；載入時核對 □ 後面的文字，模板被改動就立即報錯，
 避免勾錯格。輸出一律以 CRLF 連接，不依賴檔案本身的換行（CLAUDE.md 規則 3）。
+
+IMP 行由勾選結果自動帶入 T／N／M 與總分期（#5）；分期資訊不足時回傳錯誤，不產生勾選表（規則 6）。
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from app.staging import OCCULT, STAGE_GROUPS, SUBDIVIDE, stage, unchecked
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "data" / "templates" / "lung_form.txt"
 CHECKED, UNCHECKED = "■", "□"
@@ -133,20 +138,109 @@ def _load_template() -> list[str]:
 TEMPLATE_LINES = _load_template()
 
 
-def render(form: LungForm, tnm: str) -> str:
-    """產生勾選表文字（CRLF）。tnm 填入 IMP 句子的 {tnm}。
+# 勾選項 → IMP 的 T 類別（模板印 Tx，AJCC 寫法 TX；T3、T4 依描述勾選）
+_T_CATEGORY = {
+    "Tx": "TX",
+    "T3_size": "T3", "T3_invasion": "T3", "T3_nodule": "T3",
+    "T4_size": "T4", "T4_invasion": "T4", "T4_nodule": "T4",
+}
+# 有腫瘤可分期的 T 類別，由低到高；勾了多個時取最高者（spec「總分期」）
+T_ORDER = ("T1mi", "T1a", "T1b", "T1c", "T2a", "T2b", "T3", "T4")
+# 模板中的上層選項：同時勾了細項時以細項為準
+_SUBITEMS = {"N2": {"N2a", "N2b"}, "M1c": {"M1c1", "M1c2"}}
 
-    tnm 必須是完整的 T／N／M（例如 T4N2bM1c1）：不可留白，也不可含換行。
-    分期資訊不足時由呼叫端先回報錯誤，不產生 IMP 留白的勾選表。
+
+@dataclass(frozen=True)
+class TnmResult:
+    """parts 是 (T, N, M)，未勾或勾了多個類別的欄位為空字串；errors 只含勾選本身的問題。"""
+    parts: tuple[str, str, str]
+    errors: tuple[str, ...]
+
+    @property
+    def tnm(self) -> str:
+        return "".join(self.parts)
+
+
+@dataclass(frozen=True)
+class FormResult:
+    """成功時 text 是勾選表全文（CRLF）、errors 為空；失敗時 text 為 None、errors 列出所有原因。"""
+    text: str | None
+    errors: tuple[str, ...]
+
+
+def _category(field: str, selected: set[str]) -> set[str]:
+    if field == "t":
+        values = {_T_CATEGORY.get(v, v) for v in selected}
+        if len(values) > 1 and values <= set(T_ORDER):  # TX、T0、Tis 與其他 T 互斥，不取最高
+            values = {max(values, key=T_ORDER.index)}
+        return values
+    values = set(selected)
+    for parent, subitems in _SUBITEMS.items():
+        if parent in values and values & subitems:
+            values.discard(parent)
+    return values
+
+
+def form_tnm(form: LungForm) -> TnmResult:
+    """由勾選結果取出 T、N、M。
+
+    T 勾了多個條件時取最高者（spec「總分期」）；TX、T0、Tis 與其他 T、或 N、M 勾了不同類別時回報錯誤，不猜。
+    """
+    parts, errors = [], []
+    for field, label in (("t", "T"), ("n", "N"), ("m", "M")):
+        values = _category(field, getattr(form, field))
+        if len(values) == 1:
+            parts.append(next(iter(values)))
+            continue
+        parts.append("")
+        errors.append(unchecked(label) if not values else f"{label} 勾選了多個類別，請只保留一個")
+    return TnmResult(parts=tuple(parts), errors=tuple(errors))
+
+
+def imp_staging(tnm: str, stage_group: str) -> str:
+    """IMP 句子中 {tnm} 的位置：T4N2bM1c1, stage IVB（句型待醫師確認，見 spec 待確認清單）。"""
+    if stage_group == OCCULT:
+        return f"{tnm}, occult carcinoma"
+    return f"{tnm}, stage {stage_group}"
+
+
+def generate(form: LungForm) -> FormResult:
+    """產生勾選表全文，IMP 行自動帶入 T／N／M 與總分期。資訊不足時一次列出所有原因。"""
+    tnm = form_tnm(form)
+    result = stage(*tnm.parts)
+    # 未勾或多選的欄位已由 form_tnm 回報，不再重複「未勾選」
+    reported = {unchecked(label) for label, part in zip("TNM", tnm.parts) if not part}
+    errors = list(tnm.errors)
+    # 有 M1 時 stage() 不看 N，但 IMP 要印出 N：N2 仍須細分
+    if tnm.parts[1] == "N2" and SUBDIVIDE["N2"] not in result.errors:
+        errors.append(SUBDIVIDE["N2"])
+    stage_errors = [e for e in result.errors if e not in reported]
+    if not tnm.parts[2]:
+        # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
+        stage_errors = [e for e in stage_errors if e in SUBDIVIDE.values()]
+    errors += stage_errors
+    if errors:
+        return FormResult(text=None, errors=tuple(errors))
+    return FormResult(text=_render(form, tnm.tnm, result.stage), errors=())
+
+
+def _render(form: LungForm, tnm: str, stage: str) -> str:
+    """把勾選結果填入模板（CRLF）。IMP 句子的 {tnm} 填入 T／N／M 與總分期。
+
+    只做模板填寫，不核對 tnm、stage 與勾選是否一致，所以不對外：產生勾選表一律用 generate()。
+    這裡只擋留白、換行與不存在的總分期，避免破壞輸出格式。
     """
     if not isinstance(tnm, str) or not _TNM_RE.fullmatch(tnm):
         raise ValueError("IMP 的 T／N／M 不完整")
+    if stage not in STAGE_GROUPS:
+        raise ValueError("IMP 的總分期無法辨識")
+    imp = imp_staging(tnm, stage)
     marks = iter(CHECKED if form.is_checked(field, value) else UNCHECKED for field, value, _ in OPTIONS)
     out = []
     for line in TEMPLATE_LINES:
         line = "".join(next(marks) if ch == UNCHECKED else ch for ch in line)
         line = (line.replace("{imaging_date}", form.imaging_date)
                 .replace("{size_cm}", form.size_cm or BLANK)
-                .replace("{tnm}", tnm))
+                .replace("{tnm}", imp))
         out.append(line)
     return CRLF.join(out)
