@@ -5,5 +5,7 @@ venv/
 .pytest_cache/
 .env
 logs/
+# 更新包（make_bundle.py 的輸出）
+dist/
 # 未去識別化的原始資料不要放進版本控制
 data/raw/
