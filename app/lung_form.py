@@ -205,17 +205,19 @@ def form_tnm(form: LungForm) -> TnmResult:
 # 依大小的 T 類別上限（cm，含）：spec「總分期」T1a ≤1、T1b >1–2、T1c >2–3、T2a >3–4、T2b >4–5、T3 >5–7、T4 >7
 _SIZE_LIMITS = (("T1a", Decimal(1)), ("T1b", Decimal(2)), ("T1c", Decimal(3)),
                 ("T2a", Decimal(4)), ("T2b", Decimal(5)), ("T3", Decimal(7)))
-# 只依大小判定的選項：大小必須在範圍 (下限, 上限] 內。T1a（限於支氣管壁可為任何大小）、
-# T2a／T2b（也可因侵犯等條件）不在此列，大小較小時仍可能正確
+_LIMIT = dict(_SIZE_LIMITS)
+# 只依大小判定的選項：勾了就印成 ■，所以每一格都要符合大小，範圍 (下限, 上限]。
+# T2a／T2b 也可因侵犯等條件成立、T3／T4 其他描述不看大小，較小時仍可能正確，不在此列
 _SIZE_ONLY = {
-    "T1mi": (None, Decimal(3)),
-    "T1b": (Decimal(1), Decimal(2)),
-    "T1c": (Decimal(2), Decimal(3)),
-    "T3_size": (Decimal(5), Decimal(7)),
-    "T4_size": (Decimal(7), None),
+    "T1mi": (None, _LIMIT["T1c"]),            # T1mi：<=3 cm
+    "T1b": (_LIMIT["T1a"], _LIMIT["T1b"]),
+    "T1c": (_LIMIT["T1b"], _LIMIT["T1c"]),
+    "T3_size": (_LIMIT["T2b"], _LIMIT["T3"]),
+    "T4_size": (_LIMIT["T3"], None),
 }
-# 不由大小決定的類別：T1mi 看侵犯深度（大小上限 3 cm 由 _SIZE_ONLY 檢查）、T1a 可為限於支氣管壁的任何大小
-_NOT_BY_SIZE = {"T1mi", "T1a"}
+# T1mi 看侵犯深度，不跟依大小的類別比高低（大小上限由 _SIZE_ONLY 檢查）。
+# T1a 雖可為限於支氣管壁的任何大小，仍提醒，請醫師確認（寧可多提醒，不漏掉大腫瘤勾成 T1a）
+_NOT_BY_SIZE = {"T1mi"}
 SIZE_MISMATCH = "T 類別與大小不符"
 
 
@@ -228,19 +230,18 @@ def t_by_size(size_cm: str) -> str:
 def _size_mismatch(form: LungForm) -> bool:
     if form.size != "measurable" or form.size_cm is None:
         return False
+    t = form_tnm(form).parts[0]  # 與 IMP 印出的 T 相同（多個條件取最高者）
+    if t not in T_ORDER:  # 未勾、TX／T0／Tis、或 T 勾選本身已是錯誤：不依大小比對
+        return False
     size = Decimal(form.size_cm)
     for option in form.t:
         if option in _SIZE_ONLY:
             low, high = _SIZE_ONLY[option]
             if (low is not None and size <= low) or (high is not None and size > high):
                 return True
-    categories = {_T_CATEGORY.get(v, v) for v in form.t} & set(T_ORDER)
-    if not categories:  # 未勾、或只勾 TX／T0／Tis：不依大小比對
+    if t in _NOT_BY_SIZE:
         return False
-    highest = max(categories, key=T_ORDER.index)
-    if highest in _NOT_BY_SIZE:
-        return False
-    return T_ORDER.index(highest) < T_ORDER.index(t_by_size(form.size_cm))
+    return T_ORDER.index(t) < T_ORDER.index(t_by_size(form.size_cm))
 
 
 def check(form: LungForm) -> tuple[str, ...]:

@@ -49,7 +49,6 @@ def test_t_by_size(size_cm, t):
     ("2", {"T2b"}),                    # T2b：with similar features as T2a
     ("2", {"T3_invasion"}),
     ("1.5", {"T4_invasion"}),
-    ("4", {"T1a"}),                    # T1a：any size limited to the bronchial wall
 ])
 def test_consistent_size_no_warning(size_cm, t):
     result = generate(form(size_cm, t=t))
@@ -71,7 +70,11 @@ def test_consistent_size_no_warning(size_cm, t):
     ("6", {"T4_size"}),
     ("4", {"T3_size"}),
     ("3.5", {"T1mi"}),                 # T1mi 限 <=3 cm
-    ("6", {"T3_size", "T4_size"}),     # 6 cm 不是 >7 cm
+    ("6", {"T3_size", "T4_size"}),     # 6 cm 不是 >7 cm；勾了的格子會印成 ■，每一格都要符合
+    ("3.5", {"T1c", "T2a"}),
+    # T1a 也可為限於支氣管壁的任何大小，但仍提醒醫師確認，避免大腫瘤誤勾 T1a
+    ("4", {"T1a"}),
+    ("12", {"T1a"}),
 ])
 def test_size_mismatch_warns_but_still_generates(size_cm, t):
     result = generate(form(size_cm, t=t))
@@ -93,6 +96,7 @@ def test_size_mismatch_does_not_change_checked_t():
     dict(size_cm="3.5", t={"Tx"}),                           # TX、T0、Tis 不依大小比對
     dict(size_cm="3.5", t={"T0"}),
     dict(size_cm="3.5", t={"Tis"}),
+    dict(size_cm="3.5", t={"Tx", "T1c"}),                   # T 勾選本身已是錯誤，先修正 T
 ])
 def test_no_size_comparison(kw):
     assert generate(form(**kw)).warnings == ()
