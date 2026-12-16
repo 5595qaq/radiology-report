@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -163,9 +164,13 @@ class TnmResult:
 
 @dataclass(frozen=True)
 class FormResult:
-    """成功時 text 是勾選表全文（CRLF）、errors 為空；失敗時 text 為 None、errors 列出所有原因。"""
+    """成功時 text 是勾選表全文（CRLF）、errors 為空；失敗時 text 為 None、errors 列出所有原因。
+
+    warnings 是只提醒、不擋輸出的項目（例如 T 類別與大小不符），有沒有 errors 都會列出。
+    """
     text: str | None
     errors: tuple[str, ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _category(field: str, selected: set[str]) -> set[str]:
@@ -197,6 +202,53 @@ def form_tnm(form: LungForm) -> TnmResult:
     return TnmResult(parts=tuple(parts), errors=tuple(errors))
 
 
+# 依大小的 T 類別上限（cm，含）：spec「總分期」T1a ≤1、T1b >1–2、T1c >2–3、T2a >3–4、T2b >4–5、T3 >5–7、T4 >7
+_SIZE_LIMITS = (("T1a", Decimal(1)), ("T1b", Decimal(2)), ("T1c", Decimal(3)),
+                ("T2a", Decimal(4)), ("T2b", Decimal(5)), ("T3", Decimal(7)))
+_LIMIT = dict(_SIZE_LIMITS)
+# 只依大小判定的選項：勾了就印成 ■，所以每一格都要符合大小，範圍 (下限, 上限]。
+# T2a／T2b 也可因侵犯等條件成立、T3／T4 其他描述不看大小，較小時仍可能正確，不在此列
+_SIZE_ONLY = {
+    "T1mi": (None, _LIMIT["T1c"]),            # T1mi：<=3 cm
+    "T1b": (_LIMIT["T1a"], _LIMIT["T1b"]),
+    "T1c": (_LIMIT["T1b"], _LIMIT["T1c"]),
+    "T3_size": (_LIMIT["T2b"], _LIMIT["T3"]),
+    "T4_size": (_LIMIT["T3"], None),
+}
+# T1mi 看侵犯深度，不跟依大小的類別比高低（大小上限由 _SIZE_ONLY 檢查）。
+# T1a 雖可為限於支氣管壁的任何大小，仍提醒，請醫師確認（寧可多提醒，不漏掉大腫瘤勾成 T1a）
+_NOT_BY_SIZE = {"T1mi"}
+SIZE_MISMATCH = "T 類別與大小不符"
+
+
+def t_by_size(size_cm: str) -> str:
+    """依腫瘤最大徑建議 T 類別（只看大小）。size_cm 是 LungForm 驗證過的數字字串。"""
+    size = Decimal(size_cm)
+    return next((t for t, limit in _SIZE_LIMITS if size <= limit), "T4")
+
+
+def _size_mismatch(form: LungForm) -> bool:
+    if form.size != "measurable" or form.size_cm is None:
+        return False
+    t = form_tnm(form).parts[0]  # 與 IMP 印出的 T 相同（多個條件取最高者）
+    if t not in T_ORDER:  # 未勾、TX／T0／Tis、或 T 勾選本身已是錯誤：不依大小比對
+        return False
+    size = Decimal(form.size_cm)
+    for option in form.t:
+        if option in _SIZE_ONLY:
+            low, high = _SIZE_ONLY[option]
+            if (low is not None and size <= low) or (high is not None and size > high):
+                return True
+    if t in _NOT_BY_SIZE:
+        return False
+    return T_ORDER.index(t) < T_ORDER.index(t_by_size(form.size_cm))
+
+
+def check(form: LungForm) -> tuple[str, ...]:
+    """只提醒、不擋輸出的檢查。訊息不含大小等病人資料。"""
+    return (SIZE_MISMATCH,) if _size_mismatch(form) else ()
+
+
 def imp_staging(tnm: str, stage_group: str) -> str:
     """IMP 句子中 {tnm} 的位置：T4N2bM1c1, stage IVB（句型待醫師確認，見 spec 待確認清單）。"""
     if stage_group == OCCULT:
@@ -205,7 +257,10 @@ def imp_staging(tnm: str, stage_group: str) -> str:
 
 
 def generate(form: LungForm) -> FormResult:
-    """產生勾選表全文，IMP 行自動帶入 T／N／M 與總分期。資訊不足時一次列出所有原因。"""
+    """產生勾選表全文，IMP 行自動帶入 T／N／M 與總分期。資訊不足時一次列出所有原因。
+
+    T 類別與大小不符只列在 warnings，照樣產生勾選表，不自動改勾選（spec「總分期」）。
+    """
     tnm = form_tnm(form)
     result = stage(*tnm.parts)
     # 未勾或多選的欄位已由 form_tnm 回報，不再重複「未勾選」
@@ -219,9 +274,10 @@ def generate(form: LungForm) -> FormResult:
         # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
         stage_errors = [e for e in stage_errors if e in SUBDIVIDE.values()]
     errors += stage_errors
+    warnings = check(form)
     if errors:
-        return FormResult(text=None, errors=tuple(errors))
-    return FormResult(text=_render(form, tnm.tnm, result.stage), errors=())
+        return FormResult(text=None, errors=tuple(errors), warnings=warnings)
+    return FormResult(text=_render(form, tnm.tnm, result.stage), errors=(), warnings=warnings)
 
 
 def _render(form: LungForm, tnm: str, stage: str) -> str:
