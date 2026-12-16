@@ -214,7 +214,11 @@ def generate(form: LungForm) -> FormResult:
     # 有 M1 時 stage() 不看 N，但 IMP 要印出 N：N2 仍須細分
     if tnm.parts[1] == "N2" and SUBDIVIDE["N2"] not in result.errors:
         errors.append(SUBDIVIDE["N2"])
-    errors += [e for e in result.errors if e not in reported]
+    stage_errors = [e for e in result.errors if e not in reported]
+    if not tnm.parts[2]:
+        # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
+        stage_errors = [e for e in stage_errors if e in SUBDIVIDE.values()]
+    errors += stage_errors
     if errors:
         return FormResult(text=None, errors=tuple(errors))
     return FormResult(text=_render(form, tnm.tnm, result.stage), errors=())
