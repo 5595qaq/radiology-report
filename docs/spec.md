@@ -181,6 +181,9 @@ rec: biopsy or imaging 3m
 - 標準句可否順便修正文法
 - 修訂分期兩份勾選表超過 4000 字時怎麼處理；修訂版是否也要 IMP 行
 - IMP 加總分期的實際句型
+- IMP 句型的特殊情況：TX N0 M0（Occult carcinoma）目前印 `TXN0M0, occult carcinoma`；Tis 印 `TisN0M0, stage 0`；IMP 的 T 用 AJCC 寫法 `TX`（模板選項印 `Tx`）
+- Tis 或 T0 搭配 M1 時（Tis 依定義只有 N0、M0）：目前依「有 M1 時不看 T、N」印出 IVA／IVB，是否改為請醫師修正勾選
+- T3 與 T4 的描述同時勾選時（例如 Tumor >5 cm 與 different ipsilateral lobe 的 nodule），是否直接取較高者；目前回報「T 勾選了多個類別」請醫師只留一個
 - 勾選表 Location 勾「Other」時，`Other: ____` 是否要填部位文字（目前照模板印 `____`）；`Imaging Protocol: ____` 是否需要填寫
 - 勾選表 Size 勾「Non-measurable」或未勾時，`Measurable: ____ cm` 的大小欄怎麼印（目前印 `____`）
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
