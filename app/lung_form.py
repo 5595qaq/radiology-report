@@ -144,6 +144,8 @@ _T_CATEGORY = {
     "T3_size": "T3", "T3_invasion": "T3", "T3_nodule": "T3",
     "T4_size": "T4", "T4_invasion": "T4", "T4_nodule": "T4",
 }
+# 有腫瘤可分期的 T 類別，由低到高；勾了多個時取最高者（spec「總分期」）
+T_ORDER = ("T1mi", "T1a", "T1b", "T1c", "T2a", "T2b", "T3", "T4")
 # 模板中的上層選項：同時勾了細項時以細項為準
 _SUBITEMS = {"N2": {"N2a", "N2b"}, "M1c": {"M1c1", "M1c2"}}
 
@@ -167,7 +169,12 @@ class FormResult:
 
 
 def _category(field: str, selected: set[str]) -> set[str]:
-    values = {_T_CATEGORY.get(v, v) for v in selected} if field == "t" else set(selected)
+    if field == "t":
+        values = {_T_CATEGORY.get(v, v) for v in selected}
+        if len(values) > 1 and values <= set(T_ORDER):  # TX、T0、Tis 與其他 T 互斥，不取最高
+            values = {max(values, key=T_ORDER.index)}
+        return values
+    values = set(selected)
     for parent, subitems in _SUBITEMS.items():
         if parent in values and values & subitems:
             values.discard(parent)
@@ -175,7 +182,10 @@ def _category(field: str, selected: set[str]) -> set[str]:
 
 
 def form_tnm(form: LungForm) -> TnmResult:
-    """由勾選結果取出 T、N、M。同一欄勾了不同類別時回報錯誤，不猜哪一個。"""
+    """由勾選結果取出 T、N、M。
+
+    T 勾了多個條件時取最高者（spec「總分期」）；TX、T0、Tis 與其他 T、或 N、M 勾了不同類別時回報錯誤，不猜。
+    """
     parts, errors = [], []
     for field, label in (("t", "T"), ("n", "N"), ("m", "M")):
         values = _category(field, getattr(form, field))

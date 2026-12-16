@@ -79,6 +79,11 @@ def test_revised_staging_sample_forms(kw, sentence):
     (dict(t={"T4_invasion", "T4_nodule"}, n={"N0"}, m={"M0"}), "T4N0M0"),
     (dict(t={"T2a"}, n={"N2", "N2b"}, m={"M0"}), "T2aN2bM0"),    # 勾了 N2 與細項：以細項為準
     (dict(t={"T2a"}, n={"N1"}, m={"M1c", "M1c2"}), "T2aN1M1c2"),
+    # spec「總分期」：T 分期取所有勾選條件中最高者（例如 5.1 cm 為 T3，另勾 T4 條件 → T4）
+    (dict(t={"T3_size", "T4_nodule"}, n={"N0"}, m={"M0"}), "T4N0M0"),
+    (dict(t={"T1a", "T2a"}, n={"N0"}, m={"M0"}), "T2aN0M0"),
+    (dict(t={"T1mi", "T1c"}, n={"N0"}, m={"M0"}), "T1cN0M0"),
+    (dict(t={"T2b", "T3_invasion", "T4_size"}, n={"N0"}, m={"M0"}), "T4N0M0"),
 ])
 def test_form_tnm(kw, tnm):
     result = form_tnm(form(**kw))
@@ -115,14 +120,15 @@ def test_imp_sentence(kw, sentence):
     (dict(t={"Tx"}, n={"N1"}, m={"M0"}), ("T 無法評估",)),
     (dict(t={"T1a"}, n={"NX"}, m={"M0"}), ("N 無法評估",)),
     (dict(t={"Tis"}, n={"N1"}, m={"M0"}), ("Tis 只能搭配 N0、M0",)),
-    # 同一欄勾了不同類別：不猜哪一個
-    (dict(t={"T1a", "T2a"}, n={"N0"}, m={"M0"}), ("T 勾選了多個類別，請只保留一個",)),
-    (dict(t={"T3_size", "T4_nodule"}, n={"N0"}, m={"M0"}), ("T 勾選了多個類別，請只保留一個",)),
+    # TX、T0、Tis 與其他 T 互斥；N、M 勾了不同類別：不猜哪一個
+    (dict(t={"Tx", "T2a"}, n={"N0"}, m={"M0"}), ("T 勾選了多個類別，請只保留一個",)),
+    (dict(t={"T0", "Tis"}, n={"N0"}, m={"M0"}), ("T 勾選了多個類別，請只保留一個",)),
+    (dict(t={"Tis", "T1a"}, n={"N0"}, m={"M0"}), ("T 勾選了多個類別，請只保留一個",)),
     (dict(t={"T1a"}, n={"N0", "N3"}, m={"M0"}), ("N 勾選了多個類別，請只保留一個",)),
     (dict(t={"T1a"}, n={"N2a", "N2b"}, m={"M0"}), ("N 勾選了多個類別，請只保留一個",)),
     (dict(t={"T1a"}, n={"N0"}, m={"M0", "M1a"}), ("M 勾選了多個類別，請只保留一個",)),
     (dict(t={"T1a"}, n={"N0"}, m={"M1c1", "M1c2"}), ("M 勾選了多個類別，請只保留一個",)),
-    (dict(t={"T1a", "T2a"}, n={"N0", "N1"}), (
+    (dict(t={"Tx", "T2a"}, n={"N0", "N1"}), (
         "T 勾選了多個類別，請只保留一個", "N 勾選了多個類別，請只保留一個", "M 未勾選")),
 ])
 def test_errors(kw, errors):
@@ -170,6 +176,6 @@ def test_render_rejects_unknown_stage(stage_value):
 
 
 def test_errors_do_not_echo_input():
-    result = generate(form(t={"T1a", "T2a"}, n={"N2"}, m={"M1c"}))
+    result = generate(form(t={"Tis", "T2a"}, n={"N2"}, m={"M1c"}))
     for e in result.errors:
-        assert "T1a" not in e and "T2a" not in e
+        assert "Tis" not in e and "T2a" not in e
