@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>胸部 CT 報告草稿</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+    footer { margin-top: 3rem; color: #888; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>胸部 CT 報告草稿</h1>
+  <p>功能建置中。</p>
+  <!-- 版本號：醫師回報問題時對照用（見 docs/deploy.md） -->
+  <footer>版本 <span id="version">—</span></footer>
+  <script>
+    fetch("/health")
+      .then((r) => r.json())
+      .then((d) => { document.getElementById("version").textContent = d.version; })
+      .catch(() => {});
+  </script>
+</body>
+</html>
