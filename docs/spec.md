@@ -128,6 +128,11 @@ rec: biopsy or imaging 3m
 - 兩台電腦是否在同一網段、Mac mini 能否開放一個連接埠
 - 能否在 Mac mini 安裝 HTTPS 憑證（院內是否有憑證可用）
 - 醫師電腦的作業系統、瀏覽器種類與版本
+- Mac mini 能否連到 GitHub（決定是否可用線上更新；不能則用 USB 更新包，見 `docs/deploy.md`）
+- 是否允許開發者遠端連線（VPN、遠端桌面）協助更新
+- Mac mini 的晶片是 Apple Silicon 還是 Intel（決定更新包的建置平台）
+- Mac mini 能否設定自動登入；不能則服務需改為 LaunchDaemon（需管理員權限）
+- 由誰執行更新（醫師本人或院內 IT）
 
 ## 換行
 

@@ -1,0 +1,101 @@
+# 安裝與更新（Mac mini）
+
+本文件分三部分：開發者如何**發版**、院內聯絡人如何**更新與退回**、第一次的**首次安裝**。
+部署架構見 `docs/spec.md`「部署架構」。
+
+## 運作方式
+
+```
+~/radiology-report/
+  state.json          目前版本與上一版，例如 {"current": "0.2.0", "previous": "0.1.0"}
+  run.sh              launchd 執行它；它讀 state.json，啟動 releases/<current>
+  update.command      雙擊更新
+  rollback.command    雙擊退回上一版
+  env.sh              本機設定（自己建立，不會被更新覆蓋）
+  logs/server.log
+  releases/0.1.0/  releases/0.2.0/   每版一個資料夾，最多保留 3 版
+```
+
+更新程式（`deploy/update.py`）的步驟：
+
+1. 檢查更新包：版本號、與本機的 Python 版本／平台／CPU 是否相符；不可比目前版本舊。
+2. 解壓到 `releases/<新版>`，建立虛擬環境，從更新包內的套件離線安裝（不需要網路）。
+3. 在新版資料夾跑 `pytest -m "not llm"`。
+4. 以上任何一步失敗：刪除新版資料夾，**服務完全不受影響**。
+5. 切換 `state.json`、重啟服務，等 `/health` 回報新版本號。
+6. 新版沒有回應：**自動切回舊版並重啟**，畫面顯示結果。
+7. 成功後顯示 `CHANGELOG.md` 中這一版的變更。
+
+## 發版（開發者）
+
+1. 在功能分支修改 `VERSION`（如 `0.2.0`），並在 `CHANGELOG.md` 最上面新增 `## 0.2.0`，用醫師看得懂的話寫變更。跟著 PR 合併到 main。
+2. 由人在 main 上打 tag 並推送：
+   ```
+   git checkout main && git pull
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+3. GitHub Actions（`release.yml`）會在 macOS 上跑測試、產生 `radiology-report-0.2.0-darwin-arm64.zip`，建立 GitHub Release。
+4. 從 Release 頁面下載 zip，交給院內聯絡人（USB 或院內允許的傳檔方式），或讓 Mac mini 線上下載（見下）。
+
+版本號規則：`主版.次版.修正`。只修錯字或小錯 → 修正 +1；新功能 → 次版 +1。
+
+## 更新（院內聯絡人）
+
+**USB／下載的更新包（不需要網路）**
+
+1. 把 `radiology-report-x.y.z-darwin-arm64.zip` 放到「下載項目」或桌面，或直接插入存有該檔的 USB 隨身碟（不要解壓縮）。
+2. 雙擊 `~/radiology-report/update.command`，確認版本後輸入 `y`。
+3. 看到 `✅ 已更新到 x.y.z 版` 即完成；看到 `❌` 請把畫面拍照傳給開發者。
+
+建議在沒有醫師使用時更新（重啟期間約有十幾秒無法使用）。
+
+**線上更新（Mac mini 能連 GitHub 時才可用，待院內 IT 確認）**
+
+Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終端機」執行：
+
+```
+~/radiology-report/update.command --online          # 最新版
+~/radiology-report/update.command --online 0.2.0    # 指定版本
+```
+
+**退回上一版**：雙擊 `~/radiology-report/rollback.command`。只能退一版；退回後要再回到新版，重新執行更新即可。
+
+## 首次安裝（開發者或院內 IT，一次）
+
+1. 安裝 Python 3.11（python.org 的安裝檔，或 `uv python install 3.11`）與 Ollama，下載模型。Python 的小版本要與更新包相同（3.11）。
+2. 建立資料夾：`mkdir -p ~/radiology-report/logs`
+3. 解壓更新包到暫存位置，以 Python 3.11 執行其中的更新程式：
+   ```
+   cd ~/Downloads && unzip radiology-report-0.1.0-darwin-arm64.zip
+   python3.11 radiology-report-0.1.0/src/deploy/update.py --bundle radiology-report-0.1.0-darwin-arm64.zip
+   ```
+   首次安裝只安裝、不啟動，完成後可刪除暫存的解壓資料夾。
+4. （選用）建立 `~/radiology-report/env.sh`：
+   ```
+   export OLLAMA_URL=http://127.0.0.1:11434
+   export PORT=8000
+   # 啟用 HTTPS 時：
+   # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
+   ```
+   更新程式的健康檢查會跟著 `PORT` 與 `SSL_CERTFILE` 自動調整。
+5. 設定 launchd：把 `releases/0.1.0/deploy/local.radiology-report.plist` 中的 `USERNAME` 換成帳號名稱，複製到 `~/Library/LaunchAgents/`，然後
+   ```
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.radiology-report.plist
+   curl http://127.0.0.1:8000/health
+   ```
+   看到 `{"status":"ok","version":"0.1.0"}` 即完成。
+6. 此後更新都用 `update.command`。
+
+注意：LaunchAgent 要在該帳號**登入後**才會啟動。Mac mini 重開機後若沒有人登入，服務不會執行；需設定自動登入，或改為 LaunchDaemon（需要管理員權限）。待院內 IT 確認。
+
+## 疑難排解
+
+- 服務狀態：`launchctl print gui/$(id -u)/local.radiology-report`
+- 伺服器訊息：`~/radiology-report/logs/server.log`（只記錄運作狀況，不含報告內容）
+- 手動重啟：`launchctl kickstart -k gui/$(id -u)/local.radiology-report`
+- 「另一個視窗正在更新」但其實沒有：刪除 `~/radiology-report/.update.lock`
+- 「更新包與這台電腦不符」：Mac mini 的 CPU（Apple Silicon／Intel）或 Python 版本與更新包不同，請開發者產生對應的更新包。
+
+## 遠端協助
+
+若院內 IT 核准遠端連線（VPN、遠端桌面），開發者可直接執行上述 `update.command`，流程相同。

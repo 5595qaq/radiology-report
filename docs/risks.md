@@ -20,4 +20,7 @@
 | 兩人同時修改同一檔案造成衝突 | 中 | 中 | 依勾選表／自由文字兩條線分工；小步 PR、常合併 |
 | 範圍一直擴大 | 中 | 中 | 第一版只做胸部 CT，新需求列入後續版本 |
 | 多名醫師同時產生草稿，共用的 Ollama 排隊過久或逾時 | 中 | 中 | `app/llm.py` 以 Semaphore 限制同時生成數並設排隊與生成逾時；逾時改給只有規則部分的草稿；Mac mini 設 `OLLAMA_KEEP_ALIVE` 讓模型常駐；在 Mac mini 上以同時 2、3、5 個請求實測後調整 `LLM_MAX_CONCURRENT`／`OLLAMA_NUM_PARALLEL`；並實測生成逾時、後端中斷連線後 Ollama 是否停止生成（若不停止，實際同時生成數會超過上限），`LLM_REQUEST_TIMEOUT` 要涵蓋模型冷啟動時間 |
+| 更新後新版無法啟動，醫師無法使用 | 低 | 高 | 新版先在獨立資料夾安裝並跑測試；切換後健康檢查失敗自動回滾；`rollback.command` 手動退回；建議在無人使用時更新 |
+| 更新包與 Mac mini 不符（CPU 架構、Python 版本） | 中 | 中 | 更新包記錄平台，`update.py` 安裝前比對並拒絕；`release.yml` 的 runner 要與 Mac mini 相同（Apple Silicon／Intel 待確認） |
+| Mac mini 重開機後沒有登入，LaunchAgent 不啟動 | 中 | 中 | 請院內 IT 設定自動登入，或改用 LaunchDaemon（見 `docs/deploy.md`） |
 | Mac mini 效能不足 | 低 | 中 | 4-bit 量化；必要時改用 3–4B 模型；規則部分不依賴 LLM |

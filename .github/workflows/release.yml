@@ -1,0 +1,36 @@
+name: release
+
+# 在 main 上打 tag（例如 v0.2.0）時，產生離線更新包並建立 GitHub Release。
+# 更新包內含所有套件的 wheel，Mac mini 安裝時不需要連 PyPI。
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    # macos-latest 是 Apple Silicon（arm64）。Mac mini 若是 Intel，改用 macos-13（x86_64）。
+    # update.py 會比對更新包與本機的平台，不符時拒絕安裝。
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: tag 必須與 VERSION 一致
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+      - name: tag 必須在 main 上
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: pip install -r requirements.txt
+      - run: pytest -m "not llm"
+      - run: python deploy/make_bundle.py --out dist
+      - name: 建立 GitHub Release（說明取自 CHANGELOG.md）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c 'import sys; from deploy.update import changelog_section; print(changelog_section(open("CHANGELOG.md", encoding="utf-8").read(), sys.argv[1]))' "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --title "$GITHUB_REF_NAME" --notes-file notes.md

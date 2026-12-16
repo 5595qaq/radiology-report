@@ -39,6 +39,8 @@
 14. **Log 設定與防洩漏測試**
    > 依 docs/spec.md「Log」一節設定 log：只記運作狀況、存本機、輪替保留 30 天。寫測試：送出含 `SENTINEL_1234` 的輸入（含正常與觸發錯誤的情況），確認 log 中找不到該字串。
 
+15. **安裝與更新**（`docs/deploy.md`）：離線更新包、`update.command`／`rollback.command`、失敗自動回滾、`/health` 回報版本號。之後最小前端（#7）的畫面要顯示版本號（取自 `/health` 或 `app.version`）。
+
 ## 之後
 
 - 請醫師試用，依回饋修改。
