@@ -291,12 +291,14 @@ def _render(form: LungForm, tnm: str, stage: str) -> str:
     if stage not in STAGE_GROUPS:
         raise ValueError("IMP 的總分期無法辨識")
     imp = imp_staging(tnm, stage)
+    return CRLF.join(line.replace("{tnm}", imp) for line in fill_template(form))
+
+
+def fill_template(form: LungForm) -> list[str]:
+    """模板每一行填入 ■□、檢查日期與大小；{tnm} 留給呼叫端。"""
     marks = iter(CHECKED if form.is_checked(field, value) else UNCHECKED for field, value, _ in OPTIONS)
     out = []
     for line in TEMPLATE_LINES:
         line = "".join(next(marks) if ch == UNCHECKED else ch for ch in line)
-        line = (line.replace("{imaging_date}", form.imaging_date)
-                .replace("{size_cm}", form.size_cm or BLANK)
-                .replace("{tnm}", imp))
-        out.append(line)
-    return CRLF.join(out)
+        out.append(line.replace("{imaging_date}", form.imaging_date).replace("{size_cm}", form.size_cm or BLANK))
+    return out
