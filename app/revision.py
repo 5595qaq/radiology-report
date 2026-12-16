@@ -151,7 +151,7 @@ def parse_form(text: str) -> ParsedForm:
     except ValidationError:
         return _fail("勾選表的內容無法辨識")
     return ParsedForm(form=form, imp=CRLF.join(imp), other_findings=tuple(other), blanks=tuple(blanks),
-                      chars_before=char_count("\n".join(lines[:start])))
+                      chars_before=char_count("".join(line + "\n" for line in lines[:start])))  # 含接到勾選表前的換行
 
 
 def _restore(lines: list[str], parsed: ParsedForm, form: LungForm) -> list[str]:
@@ -210,4 +210,4 @@ def revise(original_text: str, revised: LungForm, conf_date: str) -> FormResult:
     # 醫師把修訂結果貼回報告，取代原勾選表：前面的報告文字也算在同一份報告內
     if parsed.chars_before + char_count(text) > MAX_CHARS:
         warnings.append(f"修訂分期全文（含前面的報告文字）超過 {MAX_CHARS} 字")
-    return FormResult(text=text, errors=(), warnings=tuple(warnings))
+    return FormResult(text=text, errors=(), warnings=tuple(warnings), chars_before=parsed.chars_before)

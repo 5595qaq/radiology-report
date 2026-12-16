@@ -4,21 +4,83 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>胸部 CT 報告草稿</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
-    footer { margin-top: 3rem; color: #888; font-size: 0.85rem; }
-  </style>
+  <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <h1>胸部 CT 報告草稿</h1>
-  <p>功能建置中。</p>
+  <header>
+    <h1>胸部 CT 報告草稿 — 肺癌勾選表</h1>
+    <nav class="mode" role="tablist">
+      <button type="button" id="mode-new" class="active" role="tab">新勾選表</button>
+      <button type="button" id="mode-revise" role="tab">修訂分期</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="form-pane">
+      <div id="revise-box" hidden>
+        <label for="original">貼上原勾選表（從報告系統複製，含 IMP）</label>
+        <textarea id="original" rows="5" spellcheck="false"></textarea>
+        <div class="row">
+          <button type="button" id="load-original">讀入原勾選表</button>
+          <label>討論會日期 <input id="conf-date" placeholder="YYYY/MM/DD" size="12" autocomplete="off"></label>
+        </div>
+        <p class="hint">讀入後下方會帶入原勾選結果，直接修改即可。原勾選表只暫存在這個分頁，關閉即消失。</p>
+      </div>
+
+      <form id="form" autocomplete="off">
+        <fieldset>
+          <legend>1. Imaging</legend>
+          <label>Imaging Date <input id="imaging-date" placeholder="YYYY/MM/DD" size="12"></label>
+          <div class="options" data-field="modality"></div>
+        </fieldset>
+        <fieldset>
+          <legend>2. Tumor Location/Size</legend>
+          <div class="options" data-field="location"></div>
+          <div class="size">
+            Size:
+            <label><input type="radio" name="size" value=""> 未選</label>
+            <label><input type="radio" name="size" value="non_measurable"> Non-measurable</label>
+            <label><input type="radio" name="size" value="measurable"> Measurable:</label>
+            <input id="size-cm" size="5" inputmode="decimal"> cm
+            <span id="suggested-t" class="hint"></span>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>3. Tumor Invasion (T)</legend>
+          <div class="options" data-field="t"></div>
+        </fieldset>
+        <fieldset>
+          <legend>4. Regional Lymph Node (N)</legend>
+          <div class="options" data-field="n"></div>
+        </fieldset>
+        <fieldset>
+          <legend>5. Distant Metastasis (M)</legend>
+          <div class="options" data-field="m"></div>
+        </fieldset>
+        <button type="button" id="clear">全部清除</button>
+      </form>
+    </section>
+
+    <section id="preview-pane">
+      <ul id="errors" class="messages error"></ul>
+      <ul id="warnings" class="messages warning"></ul>
+      <div class="toolbar">
+        <button type="button" id="copy" disabled>複製</button>
+        <span id="copy-status" role="status"></span>
+        <span id="chars" title="貼回報告後的字數；修訂分期含原勾選表前面的報告文字"></span>
+      </div>
+      <pre id="preview" aria-label="輸出預覽"></pre>
+    </section>
+  </main>
+
   <!-- 版本號：醫師回報問題時對照用（見 docs/deploy.md） -->
-  <footer>版本 <span id="version">—</span></footer>
+  <footer>版本 <span id="version">—</span>　本系統只產生草稿，請審閱後再貼回報告系統。</footer>
   <script>
     fetch("/health")
       .then((r) => r.json())
       .then((d) => { document.getElementById("version").textContent = d.version; })
       .catch(() => {});
   </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

@@ -100,7 +100,10 @@ class LungForm(BaseModel):
     def _date_format(cls, v: str) -> str:
         if not _DATE_RE.fullmatch(v):
             raise ValueError("日期格式應為 YYYY/MM/DD")
-        datetime.strptime(v, "%Y/%m/%d")  # 不存在的日期會丟出 ValueError
+        try:
+            datetime.strptime(v, "%Y/%m/%d")
+        except ValueError:
+            raise ValueError("日期不存在") from None  # strptime 的訊息含輸入值，不往外傳
         return v
 
     @field_validator("size_cm")
@@ -171,6 +174,7 @@ class FormResult:
     text: str | None
     errors: tuple[str, ...]
     warnings: tuple[str, ...] = ()
+    chars_before: int = 0  # 修訂分期：原勾選表前面的報告文字字數（字數顯示用）
 
 
 def _category(field: str, selected: set[str]) -> set[str]:
