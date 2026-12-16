@@ -1,0 +1,162 @@
+"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期。
+
+不保存輸入與輸出，也不寫入 log（spec「資料儲存」「Log」）。
+錯誤回應只寫類別，不回填輸入內容：FastAPI 預設的 422 會附上輸入值，這裡改寫。
+"""
+
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.checks import MAX_CHARS, char_count
+from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
+from app.revision import parse_form, revise
+
+MAX_PASTE = 100_000  # 貼上內容上限（一份報告上限 4000 字，留足餘裕）
+NO_STORE = {"Cache-Control": "no-store"}  # 草稿含病人資料，不讓瀏覽器或中間設備快取
+
+
+def _no_store(response: Response) -> None:
+    response.headers.update(NO_STORE)
+
+
+router = APIRouter(prefix="/api", dependencies=[Depends(_no_store)])
+
+
+# ---------- 選項（畫面文字取自模板原文） ----------
+
+_HEADING = re.compile(r"\s*((T[1-4]|M1):.*)")
+
+
+def _options() -> list[dict]:
+    """依模板順序列出每個方框：欄位、值、模板上的文字（換行接續的部分合成一行）、所屬標題（T1:、M1: 等）。"""
+    out, group, opts = [], None, iter(OPTIONS)
+    for n, line in enumerate(TEMPLATE_LINES):
+        if re.match(r"\d\. ", line):
+            group = None
+        heading = _HEADING.fullmatch(line.rstrip())
+        if heading and UNCHECKED not in line:
+            group = heading.group(1)
+            continue
+        parts = line.split(UNCHECKED)[1:]
+        for k, part in enumerate(parts):
+            label = part.rstrip()
+            if k == len(parts) - 1:  # 行內最後一個選項：接上下一行開頭是小寫或「(」的接續文字
+                for nxt in TEMPLATE_LINES[n + 1:]:
+                    if UNCHECKED in nxt or not re.match(r"\s+[a-z(]", nxt):
+                        break
+                    label += " " + nxt.strip()
+            field, value, _ = next(opts)
+            out.append({"field": field, "value": value, "label": label, "group": group})
+    return out
+
+
+OPTION_LIST = _options()
+
+
+@router.get("/lung-form/options")
+def options() -> list[dict]:
+    return OPTION_LIST
+
+
+# ---------- 產生、解析、修訂 ----------
+
+class ParseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=MAX_PASTE)
+
+
+class ReviseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    original_text: str = Field(max_length=MAX_PASTE)
+    revised: LungForm
+    conf_date: str = Field(max_length=20)
+
+
+def _result(result: FormResult, form: LungForm, extra_warnings: tuple[str, ...] = (), chars_before: int = 0) -> dict:
+    # chars：貼回報告後的字數；修訂分期含原勾選表前面的報告文字（與 4000 字提醒的算法相同）
+    chars = chars_before + char_count(result.text) if result.text else 0
+    return {
+        "text": result.text,
+        "errors": list(result.errors),
+        "warnings": list(result.warnings) + list(extra_warnings),
+        "chars": chars,
+        "max_chars": MAX_CHARS,
+        "suggested_t": t_by_size(form.size_cm) if form.size == "measurable" and form.size_cm else None,
+    }
+
+
+@router.post("/lung-form")
+def lung_form(form: LungForm) -> dict:
+    result = generate(form)
+    over = (f"勾選表超過 {MAX_CHARS} 字",) if result.text and char_count(result.text) > MAX_CHARS else ()
+    return _result(result, form, over)
+
+
+@router.post("/lung-form/parse")
+def parse(request: ParseRequest) -> dict:
+    parsed = parse_form(request.text)
+    form = parsed.form.model_dump(mode="json") if parsed.form else None
+    if form:
+        for field in ("modality", "location", "t", "n", "m"):
+            form[field] = sorted(form[field], key=[v for _, v, _ in OPTIONS].index)
+    return {"form": form, "errors": list(parsed.errors)}
+
+
+@router.post("/lung-form/revise")
+def lung_form_revise(request: ReviseRequest) -> dict:
+    result = revise(request.original_text, request.revised, request.conf_date)
+    return _result(result, request.revised, chars_before=result.chars_before)
+
+
+# ---------- 輸入驗證錯誤：不回填輸入內容 ----------
+
+_FIELD_LABELS = {
+    "imaging_date": "檢查日期", "modality": "Imaging Modality", "location": "Location", "size": "Size",
+    "size_cm": "大小", "t": "T", "n": "N", "m": "M",
+    "text": "貼上的內容", "original_text": "原勾選表", "conf_date": "討論會日期", "revised": "修訂版勾選",
+}
+
+
+# LungForm 自訂檢查的固定訊息；其他例外訊息可能含輸入值，不放行
+_KNOWN_VALUE_ERRORS = {
+    "日期格式應為 YYYY/MM/DD", "日期不存在", "大小只填數字（單位 cm），例如 5.1",
+    "勾選 Measurable 時要填大小", "有填大小時要勾選 Measurable",
+}
+
+
+def _message(error: dict) -> str:
+    loc = error.get("loc", ())
+    message = _field_message(error)
+    # revised 內的欄位錯誤與整體檢查（loc 為 body.revised）都標明是修訂版；只有整個 revised 缺漏時不標
+    in_revised = len(loc) > 1 and loc[1] == "revised" and not (len(loc) == 2 and error.get("type") == "missing")
+    return f"修訂版：{message}" if in_revised else message
+
+
+def _field_message(error: dict) -> str:
+    kind = error.get("type", "")
+    field = next((_FIELD_LABELS[x] for x in reversed(error.get("loc", ())) if x in _FIELD_LABELS), None)
+    if kind == "value_error":
+        message = str(error.get("msg", "")).removeprefix("Value error, ")
+        if message in _KNOWN_VALUE_ERRORS:
+            return message
+        return f"{field} 的值無法辨識" if field else "輸入的資料無法辨識"
+    if kind == "missing" and field:
+        return f"請填{field}"
+    if kind == "extra_forbidden":
+        return "有無法辨識的欄位"
+    if kind == "string_too_long":
+        return "貼上的內容太長" if field in ("貼上的內容", "原勾選表") else f"{field or '輸入'}太長"
+    if kind == "json_invalid":
+        return "送出的資料格式錯誤"
+    return f"{field} 的選項無法辨識" if field else "輸入的資料無法辨識"
+
+
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    messages = list(dict.fromkeys(_message(e) for e in exc.errors()))
+    return JSONResponse(status_code=422, content={"errors": messages}, headers=NO_STORE)
