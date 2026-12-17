@@ -1,4 +1,4 @@
-"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期；自由文字報告（F1 格式與正常段落）。
+"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期；自由文字報告（F1 格式與正常段落、關鍵字解析）。
 
 不保存輸入與輸出，也不寫入 log（spec「資料儲存」「Log」）。
 錯誤回應只寫類別，不回填輸入內容：FastAPI 預設的 422 會附上輸入值，這裡改寫。
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.checks import MAX_CHARS, char_count
 from app.formats import ReportInput, render
+from app.keywords import parse_keywords
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
 from app.revision import parse_form, revise
 
@@ -127,6 +129,11 @@ def report(data: ReportInput) -> dict:
         "chars": char_count(result.text) if result.text else 0,
         "max_chars": MAX_CHARS,
     }
+
+
+@router.post("/keywords/parse")
+def keywords_parse(request: ParseRequest) -> dict:
+    return asdict(parse_keywords(request.text))
 
 
 # ---------- 輸入驗證錯誤：不回填輸入內容 ----------

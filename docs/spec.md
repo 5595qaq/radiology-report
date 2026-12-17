@@ -193,4 +193,6 @@ rec: biopsy or imaging 3m
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
 - 自由文字報告的版面：標題與內容是否一律分兩行（C 的 `Study Type:`、D 的 `3.Vessels:` 原文寫在同一行）；D 段落編號第 2 項原文為 `2,Mediastinum`，目前統一印 `2.`；Impression 只有一條時不編號是否可以
 - 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
+- 關鍵字輸入格式沒有涵蓋的欄位要怎麼寫：B 的原發癌（`Clinic information`）與簡稱、D 的 `CLINICAL INFORMATION`、A 的 Comparison 中「穩定的項目」；肺以外的非肺葉段落（如 D 的 Vessels、B 的 Mediastinum 異常）用什麼名稱輸入
+- 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）

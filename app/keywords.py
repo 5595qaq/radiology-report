@@ -1,0 +1,152 @@
+"""關鍵字解析（docs/spec.md「關鍵字輸入格式」）。只用規則，不交給 LLM。
+
+一行一項，「名稱: 內容」（半形或全形冒號，名稱不分大小寫）：
+    格式: A                 A–E
+    CMP: 2023/12/18         比較的舊片日期，輸出統一為 YYYY/MM/DD
+    RUL: ...                異常所在肺葉（縮寫見 config/checks.yaml 的 lobes；可寫多個，如 RML/RLL）
+    other: ...              肺以外的發現（可多行）
+    rec: ...                建議與追蹤時間
+肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小。
+
+解析不了的地方回報第幾行、不猜（例如只有年月的日期、無效的肺葉縮寫）。
+錯誤訊息只寫行號與類別，不回填輸入內容（spec「Log」）。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import yaml
+
+CHECKS_PATH = Path(__file__).resolve().parent.parent / "config" / "checks.yaml"
+LOBES: dict[str, str] = {k.lower(): k for k in yaml.safe_load(CHECKS_PATH.read_text(encoding="utf-8"))["lobes"]}
+FORMATS = ("A", "B", "C", "D", "E")
+_LABELS = {"格式": "格式", "cmp": "CMP", "rec": "rec"}
+
+_LINE = re.compile(r"\s*([^:：]+?)\s*[:：]\s*(.*?)\s*$")
+_LOBE_SEP = re.compile(r"\s*(?:[/,+&]|\band\b)\s*", re.IGNORECASE)
+# 只接受半形數字（\d 在 Python 會比對全形數字）
+_NUM = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"   # 也接受 .5
+_SIZE = re.compile(rf"(?<![0-9.])({_NUM}(?:\s*[x×*]\s*{_NUM})*)\s*(mm|cm)\b", re.IGNORECASE)
+_DATE = re.compile(r"([0-9]{4})[./\- ]+([0-9]{1,2})[./\- ]+([0-9]{1,2})[./\- ]*")
+_MONTHS = re.compile(r"(?<![0-9.])([0-9]+(?:\s*(?:-|~|\bto\b)\s*[0-9]+)?)\s*(?:months?|mos?|ms|m)\b", re.IGNORECASE)
+_RANGE_SEP = re.compile(r"\s*(?:-|~|\bto\b)\s*", re.IGNORECASE)
+_PREV = re.compile(r"\bprev\b", re.IGNORECASE)   # 整個字；prevascular 不算
+_ITEM_SEP = re.compile(r"[,，;；]")
+
+
+@dataclass(frozen=True)
+class Size:
+    value: str   # 照輸入的數字，不換算單位（例如 "16.3"、"2.3 x 1.5"）
+    unit: str    # mm 或 cm
+
+
+@dataclass(frozen=True)
+class LobeFinding:
+    lobes: tuple[str, ...]           # 肺葉縮寫（checks.yaml 的寫法）
+    items: tuple[str, ...]           # 以逗號分開的關鍵字，照原文
+    sizes: tuple[Size, ...] = ()     # 目前大小
+    prev_sizes: tuple[Size, ...] = ()  # prev 後面的舊片大小
+
+
+@dataclass(frozen=True)
+class ParsedKeywords:
+    format: str | None = None
+    cmp_date: str | None = None
+    findings: tuple[LobeFinding, ...] = ()
+    other: tuple[str, ...] = ()
+    rec: str | None = None
+    rec_months: str | None = None    # rec 中的追蹤月數，例如 "3"、"3-6"
+    errors: tuple[str, ...] = ()
+
+
+def parse_keywords(text: str) -> ParsedKeywords:
+    values: dict[str, str | None] = {}
+    findings: list[LobeFinding] = []
+    other: list[str] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+
+    for n, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
+        if not raw.strip():
+            continue
+        m = _LINE.fullmatch(raw)
+        if not m:
+            errors.append(f"第 {n} 行：請寫成「名稱: 內容」")
+            continue
+        key, value = m.group(1), m.group(2)
+        lower = key.lower()
+        if not value:
+            errors.append(f"第 {n} 行：沒有內容")
+            continue
+
+        if lower in _LABELS:
+            if lower in seen:
+                errors.append(f"第 {n} 行：{_LABELS[lower]} 重複")
+                continue
+            seen.add(lower)
+            if lower == "格式":
+                if value.upper() in FORMATS:
+                    values["format"] = value.upper()
+                else:
+                    errors.append(f"第 {n} 行：格式只能是 A–E")
+            elif lower == "cmp":
+                normalized = _normalize_date(value)
+                if normalized:
+                    values["cmp_date"] = normalized
+                else:
+                    errors.append(f"第 {n} 行：比較日期無法辨識，請寫成 YYYY/MM/DD")
+            else:
+                values["rec"] = value
+            continue
+        if lower == "other":
+            other.append(value)
+            continue
+
+        tokens = [t for t in _LOBE_SEP.split(key) if t]
+        if any(t.lower() in LOBES for t in tokens):
+            if all(t.lower() in LOBES for t in tokens):
+                findings.append(_finding(tuple(LOBES[t.lower()] for t in tokens), value))
+            else:
+                errors.append(f"第 {n} 行：肺葉縮寫無法辨識")
+            continue
+        errors.append(f"第 {n} 行：無法辨識的項目")
+
+    if "格式" not in seen:
+        errors.append("請填格式（格式: A–E）")
+
+    rec = values.get("rec")
+    months = _MONTHS.search(rec) if rec else None
+    return ParsedKeywords(
+        format=values.get("format"), cmp_date=values.get("cmp_date"), findings=tuple(findings),
+        other=tuple(other), rec=rec, rec_months=_RANGE_SEP.sub("-", months.group(1)) if months else None,
+        errors=tuple(errors),
+    )
+
+
+def _finding(lobes: tuple[str, ...], value: str) -> LobeFinding:
+    items = tuple(i.strip() for i in _ITEM_SEP.split(value) if i.strip())
+    sizes: list[Size] = []
+    prev: list[Size] = []
+    for item in items:
+        # 同一個關鍵字中，prev 之後的大小是舊片大小（例如 "16.3mm (prev 35mm)"）
+        marker = _PREV.search(item)
+        cut = marker.start() if marker else len(item)
+        for m in _SIZE.finditer(item):
+            (prev if m.start() >= cut else sizes).append(Size(m.group(1), m.group(2).lower()))
+    return LobeFinding(lobes=lobes, items=items, sizes=tuple(sizes), prev_sizes=tuple(prev))
+
+
+def _normalize_date(value: str) -> str | None:
+    """2023/12/18、2023.12./14、2023/6/29 → YYYY/MM/DD；只有年月或日期不存在時回傳 None（不補日）。"""
+    m = _DATE.fullmatch(value)
+    if not m:
+        return None
+    try:
+        d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    return d.strftime("%Y/%m/%d")
