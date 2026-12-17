@@ -1,4 +1,4 @@
-"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期。
+"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期；自由文字報告（F1 格式與正常段落）。
 
 不保存輸入與輸出，也不寫入 log（spec「資料儲存」「Log」）。
 錯誤回應只寫類別，不回填輸入內容：FastAPI 預設的 422 會附上輸入值，這裡改寫。
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.checks import MAX_CHARS, char_count
+from app.formats import ReportInput, render
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
 from app.revision import parse_form, revise
 
@@ -114,12 +115,27 @@ def lung_form_revise(request: ReviseRequest) -> dict:
     return _result(result, request.revised, chars_before=result.chars_before)
 
 
+# ---------- 自由文字報告 ----------
+
+@router.post("/report")
+def report(data: ReportInput) -> dict:
+    result = render(data)
+    return {
+        "text": result.text,
+        "errors": list(result.errors),
+        "warnings": list(result.warnings),
+        "chars": char_count(result.text) if result.text else 0,
+        "max_chars": MAX_CHARS,
+    }
+
+
 # ---------- 輸入驗證錯誤：不回填輸入內容 ----------
 
 _FIELD_LABELS = {
     "imaging_date": "檢查日期", "modality": "Imaging Modality", "location": "Location", "size": "Size",
     "size_cm": "大小", "t": "T", "n": "N", "m": "M",
     "text": "貼上的內容", "original_text": "原勾選表", "conf_date": "討論會日期", "revised": "修訂版勾選",
+    "format": "格式",
 }
 
 

@@ -191,4 +191,6 @@ rec: biopsy or imaging 3m
 - 勾選表 Location 勾「Other」時，`Other: ____` 是否要填部位文字（目前照模板印 `____`）；`Imaging Protocol: ____` 是否需要填寫
 - 勾選表 Size 勾「Non-measurable」或未勾時，`Measurable: ____ cm` 的大小欄怎麼印（目前印 `____`）
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
+- 自由文字報告的版面：標題與內容是否一律分兩行（C 的 `Study Type:`、D 的 `3.Vessels:` 原文寫在同一行）；D 段落編號第 2 項原文為 `2,Mediastinum`，目前統一印 `2.`；Impression 只有一條時不編號是否可以
+- 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
