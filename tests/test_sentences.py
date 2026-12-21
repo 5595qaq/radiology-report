@@ -434,3 +434,12 @@ def test_api_keyword_errors_skip_llm(api):
     body = client.post("/api/sentences", json={"text": "格式: Z\nXYZ: 1\n"}).json()
     assert body["errors"]
     assert body["paragraphs"] == [] and body["impression"] == []
+
+
+def test_bilateral_keyword_does_not_allow_one_side():
+    """關鍵字寫 bilateral，LLM 只寫 right 仍要標示（側別被改寫）。"""
+    text = "格式: E\nother: bilateral pleural effusion\n"
+    sentence = "Right pleural effusion is present."
+    llm = FakeLLM(reply({"O1": [(sentence, ["O1.1"])]}, [(sentence, ["O1.1"])]))
+    issues = run(text, llm).paragraphs[0].sentences[0].issues
+    assert any("左右側" in i for i in issues)

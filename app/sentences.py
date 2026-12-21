@@ -21,6 +21,7 @@ from typing import Literal, Protocol
 
 import yaml
 
+from app.anatomy import allowed_sides, find_lobes, find_sides
 from app.keywords import ParsedKeywords
 from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
 from app.phrases import LOBE_NAMES, apply_phrases
@@ -207,14 +208,6 @@ _DATES = [  # (pattern, 欄位順序)；依序比對並把比對到的部分清�
     (re.compile(rf"\b{_MONTH}\s+([12][0-9]{{3}})\b", re.IGNORECASE), "my"),
 ]
 
-_LOBE_ABBR = re.compile(r"\b(RUL|RML|RLL|LUL|LLL)\b", re.IGNORECASE)
-_LOBE_NAME = re.compile(
-    r"\b(right|left)\s+(upper|middle|lower)(?:\s+and\s+(upper|middle|lower))?(?:\s+(?:lobes?|lungs?|zones?))?\b",
-    re.IGNORECASE)
-_LINGULA = re.compile(r"\blingul(?:a|ar)\b", re.IGNORECASE)
-_SIDE_WORD = re.compile(r"\b(right|rt|left|lt|bilateral(?:ly)?|both)\b", re.IGNORECASE)
-_SIDE_LETTER = re.compile(r"(?<![A-Za-z/])([RL])(?![A-Za-z/])")   # 關鍵字中的 L clavicle；R/O 不算
-
 # 部位與發現的詞表（同一組視為同義）。依序比對並清空，所以 ground-glass opacity 不會再算成 opacity。
 _LOCATION_TERMS = [
     ("segment", r"\bsegment(?:s|al)?\b|\bS[0-9]{1,2}\b"),
@@ -328,10 +321,6 @@ def _blank(text: str, match: re.Match) -> str:
     return text[:match.start()] + " " * (match.end() - match.start()) + text[match.end():]
 
 
-def _side_of(lobe: str) -> str:
-    return "right" if lobe.startswith("R") else "left"
-
-
 def extract(text: str, keyword: bool = False) -> Facts:
     """從一段文字抽出大小、數字、日期、肺葉、左右側、部位與發現詞。keyword=True 時也認單一字母的 R／L。"""
     facts = Facts()
@@ -346,21 +335,8 @@ def extract(text: str, keyword: bool = False) -> Facts:
     facts.numbers.update(_norm_number(m.group()) for m in _NUMBER.finditer(text))
     facts.numbers.update(_NUMBER_WORDS[m.group(1).lower()] for m in _NUMBER_WORD.finditer(text))
 
-    for m in _LOBE_ABBR.finditer(text):
-        facts.lobes.add(m.group(1).upper())
-    for m in _LOBE_NAME.finditer(text):
-        side = m.group(1)[0].upper()
-        for level in filter(None, (m.group(2), m.group(3))):
-            facts.lobes.add(f"{side}{level[0].upper()}L")
-    if _LINGULA.search(text):
-        facts.lobes.add("Lingula")
-
-    for m in _SIDE_WORD.finditer(text):
-        word = m.group(1).lower()
-        facts.sides.add("right" if word in ("right", "rt") else "left" if word in ("left", "lt") else "bilateral")
-    if keyword:
-        for m in _SIDE_LETTER.finditer(text):
-            facts.sides.add("right" if m.group(1) == "R" else "left")
+    facts.lobes |= find_lobes(text)
+    facts.sides |= find_sides(text, letters=keyword)
 
     for name, kind, pattern in _TERMS:
         for m in list(pattern.finditer(text)):
@@ -375,9 +351,7 @@ def _allowed(texts: list[str], lobes: set[str], cmp_date: str | None) -> Facts:
         allowed |= extract(t, keyword=True)
     allowed.lobes |= lobes
     allowed.numbers |= {n for n, _ in allowed.sizes}
-    allowed.sides |= {_side_of(lobe) for lobe in allowed.lobes}
-    if {"right", "left"} <= allowed.sides:
-        allowed.sides.add("bilateral")
+    allowed.sides = allowed_sides(allowed.sides, allowed.lobes, bilateral_means_both=False)
     if cmp_date:
         allowed.dates.add(cmp_date)
     return allowed
