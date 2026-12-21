@@ -1,0 +1,552 @@
+"""F2／F3：常見句型涵蓋不了的異常交給 LLM 寫成句子與 Impression，輸出後逐句比對關鍵字（CLAUDE.md 規則 2）。
+
+流程：關鍵字（app/keywords.py）→ 常見句型（app/phrases.py）→ 其餘交給 LLM → 逐句比對 → 依輸入順序組合。
+
+- LLM 只寫句子；段落順序、標題、Impression 的排列都由程式決定（依醫師輸入的順序，肺葉在前、other 在後）。
+- 逐句比對只「標示」給醫師，不擋下、不改寫句子：每句列出出現了關鍵字沒有的大小、數字、日期、肺葉、
+  左右側、部位、發現或判讀，以及沒有對應關鍵字的句子。比對用的詞表在本檔，待醫師確認。
+- LLM 無法使用（未設定、忙碌、錯誤、輸出格式不對）時，該段改放關鍵字原文，規則產生的部分照常。
+- 標示與提醒只寫位置（第幾段、第幾句）與類別，不回填關鍵字或 LLM 輸出（spec「Log」）。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Literal, Protocol
+
+import yaml
+
+from app.keywords import ParsedKeywords
+from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
+from app.phrases import LOBE_NAMES, apply_phrases
+
+EXAMPLES_PATH = Path(__file__).resolve().parent / "prompts" / "sentence_examples.yaml"
+EXAMPLES: list[dict] = yaml.safe_load(EXAMPLES_PATH.read_text(encoding="utf-8"))
+
+MAX_LLM_UNITS = 20          # 一次交給 LLM 的段落上限；超過就不送（prompt 太長、等太久）
+MAX_PROMPT_CHARS = 12_000   # 約 3–4k tokens；Ollama 預設上下文長度有限（docs/risks.md）
+
+Source = Literal["phrase", "llm", "keywords"]
+
+
+class SupportsGenerateJson(Protocol):
+    async def generate_json(self, prompt: str, schema: dict | None = None) -> dict: ...
+
+
+# ---------- 結果 ----------
+
+@dataclass(frozen=True)
+class Sentence:
+    text: str
+    issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Paragraph:
+    kind: Literal["lobe", "other"]
+    index: int                  # lobe：ParsedKeywords.findings 的索引；other：ParsedKeywords.other 的索引
+    title: str | None           # 肺葉全名（首字大寫）；other 沒有標題，由組合報告時決定位置
+    source: Source
+    sentences: tuple[Sentence, ...]
+
+
+@dataclass(frozen=True)
+class ImpressionItem:
+    text: str
+    source: Source
+    issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SentenceResult:
+    paragraphs: tuple[Paragraph, ...]
+    impression: tuple[ImpressionItem, ...]
+    warnings: tuple[str, ...] = ()
+    # rec 原文（句型沒用到時）；不交給 LLM，組合報告時再放進 Recommendation（A 由 rec_months 帶入模板）
+    recommendation: str | None = None
+
+
+# ---------- 交給 LLM 的單位 ----------
+
+@dataclass(frozen=True)
+class Item:
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Unit:
+    id: str                     # F1（肺葉，數字是輸入中的第幾個肺葉項目）、O1（other）
+    kind: Literal["lobe", "other"]
+    index: int
+    title: str | None
+    location: str | None        # 給 LLM 看的肺葉全名
+    lobes: tuple[str, ...]
+    items: tuple[Item, ...]
+
+    @property
+    def order(self) -> tuple[int, int]:
+        return (0 if self.kind == "lobe" else 1, self.index)
+
+    @property
+    def keyword_text(self) -> str:
+        """LLM 無法使用時放進報告的關鍵字原文。"""
+        return ", ".join(i.text for i in self.items) if self.kind == "lobe" else self.items[0].text
+
+    @property
+    def keyword_impression(self) -> str:
+        return f"{'/'.join(self.lobes)}: {self.keyword_text}" if self.lobes else self.keyword_text
+
+
+def _title(lobes: tuple[str, ...]) -> str:
+    return ", ".join(LOBE_NAMES[a].title() for a in lobes)
+
+
+def build_units(parsed: ParsedKeywords) -> list[Unit]:
+    """常見句型涵蓋不了的肺葉與所有 other，各成一個單位。"""
+    phrases = apply_phrases(parsed)
+    units: list[Unit] = []
+    for i in phrases.unmatched:
+        f = parsed.findings[i]
+        uid = f"F{i + 1}"
+        units.append(Unit(
+            id=uid, kind="lobe", index=i, title=_title(f.lobes),
+            location=" and ".join(LOBE_NAMES[a] for a in f.lobes), lobes=f.lobes,
+            items=tuple(Item(f"{uid}.{n}", t) for n, t in enumerate(f.items, 1)),
+        ))
+    for i, text in enumerate(parsed.other):
+        uid = f"O{i + 1}"
+        # other 一行是一個發現（逗號常是「發現, 部位」，例如 internal fixation plate, L clavicle），不再拆開
+        units.append(Unit(id=uid, kind="other", index=i, title=None, location=None, lobes=(),
+                          items=(Item(f"{uid}.1", text),)))
+    return units
+
+
+# ---------- prompt ----------
+
+INSTRUCTIONS = """You write parts of a chest CT report draft in English from a radiologist's keywords. The radiologist reviews and signs the report.
+Rules:
+1. Use only what the keywords say. Never add a location, side, lobe, segment, size, number, date, comparison (such as stable, new, increased or decreased), diagnosis or finding that is not in the keywords. Do not write normal findings.
+2. Copy every number and unit exactly as written in the keywords (for example 16.3mm becomes 16.3 mm). Do not convert units or round numbers.
+3. "prev" followed by a size is the size on the prior study.
+4. Write the single-letter side abbreviations R, Rt as "right" and L, Lt as "left" (for example L clavicle becomes left clavicle).
+5. Every keyword item must appear in at least one sentence. In "sources", list the ids of the keyword items each sentence is based on.
+6. Write the findings of each id separately, in short sentences, in the style of the examples.
+7. Write exactly one Impression item for each finding id, in the same order as the findings. Do not split one finding into several items. Each item lists its sources.
+8. Mention the comparison date only when a keyword describes a comparison with the prior study.
+9. Reply with JSON only, in the same form as the example outputs."""
+
+_SENTENCE_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "sources": {"type": "array", "items": {"type": "string"}}},
+    "required": ["text", "sources"],
+}
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "sentences": {"type": "array", "items": _SENTENCE_SCHEMA}},
+                "required": ["id", "sentences"],
+            },
+        },
+        "impression": {"type": "array", "items": _SENTENCE_SCHEMA},
+    },
+    "required": ["findings", "impression"],
+}
+
+
+def _dump(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _input_json(units: list[Unit], cmp_date: str | None) -> dict:
+    return {
+        "comparison_date": cmp_date,
+        "findings": [
+            {"id": u.id, "location": u.location, "items": [{"id": i.id, "text": i.text} for i in u.items]}
+            for u in units
+        ],
+    }
+
+
+def build_prompt(units: list[Unit], cmp_date: str | None) -> str:
+    lines = [INSTRUCTIONS, "", "Examples:"]
+    for ex in EXAMPLES:
+        lines += [f"Input: {_dump(ex['input'])}", f"Output: {_dump(ex['output'])}", ""]
+    lines += ["Now write the findings and Impression for this input.", f"Input: {_dump(_input_json(units, cmp_date))}"]
+    return "\n".join(lines)
+
+
+# ---------- 逐句比對（規則 2） ----------
+
+_NUM = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+# 與 app/keywords.py 的大小相同（prev35mm 也算），否則關鍵字解析與比對不一致
+_SIZE = re.compile(rf"(?<![0-9.])({_NUM}(?:\s*[x×*]\s*{_NUM})*)\s*(mm|cm)\b", re.IGNORECASE)
+_NUMBER = re.compile(rf"(?<![0-9A-Za-z.]){_NUM}(?![0-9A-Za-z])")
+_NUMBER_WORDS = {w: str(n) for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split()) if n >= 2}   # one／a 常只是冠詞，不算
+_NUMBER_WORD = re.compile(rf"\b({'|'.join(_NUMBER_WORDS)})\b", re.IGNORECASE)
+
+_MONTH = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+          r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?")
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_DATES = [  # (pattern, 欄位順序)；依序比對並把比對到的部分清空，避免數字再被當成大小或數字
+    (re.compile(r"(?<![0-9])([12][0-9]{3})\s*[./\-]+\s*([0-9]{1,2})\s*[./\-]+\s*([0-9]{1,2})(?![0-9])"), "ymd"),
+    (re.compile(rf"\b{_MONTH}\s+([0-9]{{1,2}})(?:st|nd|rd|th)?,?\s+([12][0-9]{{3}})\b", re.IGNORECASE), "mdy"),
+    (re.compile(rf"\b([0-9]{{1,2}})(?:st|nd|rd|th)?\s+{_MONTH},?\s+([12][0-9]{{3}})\b", re.IGNORECASE), "dmy"),
+    (re.compile(r"(?<![0-9])([12][0-9]{3})\s*[./\-]\s*([0-9]{1,2})(?![0-9./\-])"), "ym"),
+    (re.compile(rf"\b{_MONTH}\s+([12][0-9]{{3}})\b", re.IGNORECASE), "my"),
+]
+
+_LOBE_ABBR = re.compile(r"\b(RUL|RML|RLL|LUL|LLL)\b", re.IGNORECASE)
+_LOBE_NAME = re.compile(
+    r"\b(right|left)\s+(upper|middle|lower)(?:\s+and\s+(upper|middle|lower))?(?:\s+(?:lobes?|lungs?|zones?))?\b",
+    re.IGNORECASE)
+_LINGULA = re.compile(r"\blingul(?:a|ar)\b", re.IGNORECASE)
+_SIDE_WORD = re.compile(r"\b(right|rt|left|lt|bilateral(?:ly)?|both)\b", re.IGNORECASE)
+_SIDE_LETTER = re.compile(r"(?<![A-Za-z/])([RL])(?![A-Za-z/])")   # 關鍵字中的 L clavicle；R/O 不算
+
+# 部位與發現的詞表（同一組視為同義）。依序比對並清空，所以 ground-glass opacity 不會再算成 opacity。
+_LOCATION_TERMS = [
+    ("segment", r"\bsegment(?:s|al)?\b|\bS[0-9]{1,2}\b"),
+    ("apical", r"\bapic(?:al|o\w*)\b"),
+    ("anterior", r"\banterior(?:ly)?\b"),
+    ("posterior", r"\bposterior(?:ly)?\b"),
+    ("superior", r"\bsuperior(?:ly)?\b"),
+    ("inferior", r"\binferior(?:ly)?\b"),
+    ("lateral", r"\blateral(?:ly)?\b"),
+    ("medial", r"\bmedial(?:ly)?\b"),
+    ("basal", r"\bbas(?:al|ilar|es?)\b"),
+    ("subpleural", r"\bsub-?pleural\b"),
+    ("juxtapleural", r"\bjuxta-?pleura\w*"),
+    ("fissural", r"\b(?:peri-?)?fissur\w*"),
+    ("peripheral", r"\bperipher\w*"),
+    ("central", r"\bcentral(?:ly)?\b"),
+    ("hilar", r"\b(?:peri-?)?hil(?:ar|um|a)\b"),
+    ("mediastinal", r"\bmediastin\w*"),
+    ("pleural", r"\bpleura[l]?\b"),
+]
+_FINDING_TERMS = [
+    ("ggo", r"\bGGOs?\b|\bground[- ]glass(?:\s+opacit(?:y|ies))?"),
+    ("nodule", r"\bnodul\w*"),
+    ("mass", r"\bmass(?:es)?\b"),
+    ("consolidation", r"\bconsolidat\w*"),
+    ("opacity", r"\bopacit(?:y|ies)\b"),
+    ("infiltration", r"\binfiltrat\w*"),
+    ("cavity", r"\bcavit\w*"),
+    ("effusion", r"\beffusions?\b"),
+    ("pneumothorax", r"\bpneumothora\w*"),
+    ("lymph node", r"\blymph\w*|\badenopath\w*|\bL\.?Ns?\b"),
+    ("emphysema", r"\bemphysem\w*"),
+    ("fibrosis", r"\bfibro\w*"),
+    ("calcification", r"\bcalcif\w*"),
+    ("atelectasis", r"\batelecta\w*"),
+    ("bronchiectasis", r"\bbronchiect\w*|\bbrochiect\w*"),
+    ("honeycombing", r"\bhoneycomb\w*"),
+    ("thickening", r"\bthicken\w*"),
+    ("surgery", r"\bstitch\w*|\bsutur\w*|\bpost-?op\w*|\bsurg\w*|\boperat\w*|\blobectom\w*|\bresect\w*|\bVATS\b|\bwedge\b"),
+    ("scar", r"\bscar\w*"),
+    ("plaque", r"\bplaques?\b|\bplaues\b"),
+    ("atherosclerosis", r"\batheroscler\w*"),
+    ("cardiomegaly", r"\bcardiomegal\w*"),
+    ("malignancy", r"\bmalignan\w*|\bcancer\w*|\b(?:adeno)?carcinoma\w*|\bneoplas\w*|\btumou?rs?\b"),
+    ("metastasis", r"\bmetasta\w*|\bmeta\b"),
+    ("benign", r"\bbenign\w*"),
+    ("infection", r"\binfect\w*|\bpneumonia\w*|\btubercul\w*|\bTB\b"),
+    ("inflammation", r"\binflam\w*"),
+    ("fracture", r"\bfractur\w*"),
+    ("stable", r"\bstab(?:le|ility|ilized)\b|\bunchanged\b|\bno\s+(?:significant\s+)?(?:interval\s+)?change\b"),
+    ("new", r"\bnew(?:ly)?\b"),
+    ("increase", r"\bincreas\w*|\benlarg\w*|\bprogress\w*|\bgrow\w*|\blarger\b"),
+    ("decrease", r"\bdecreas\w*|\bsmaller\b|\bregress\w*|\brespon\w*|\bshr[iu]nk\w*|\bimprov\w*|\breduc\w*"),
+]
+_TERMS = [(name, "location", re.compile(p, re.IGNORECASE)) for name, p in _LOCATION_TERMS]
+_TERMS += [(name, "finding", re.compile(p, re.IGNORECASE)) for name, p in _FINDING_TERMS]
+
+_ISSUES = {
+    "sizes": "出現關鍵字沒有的大小",
+    "numbers": "出現關鍵字沒有的數字",
+    "dates": "出現關鍵字沒有的日期",
+    "lobes": "出現關鍵字沒有的肺葉",
+    "sides": "出現關鍵字沒有的左右側",
+    "location": "出現關鍵字沒有的部位",
+    "finding": "出現關鍵字沒有的發現或判讀",
+}
+NO_SOURCE = "沒有對應的關鍵字"
+WRONG_SOURCE = "對應的關鍵字不在這一段"
+
+
+@dataclass
+class Facts:
+    sizes: set[tuple[str, str]] = field(default_factory=set)
+    numbers: set[str] = field(default_factory=set)
+    dates: set[str] = field(default_factory=set)
+    lobes: set[str] = field(default_factory=set)
+    sides: set[str] = field(default_factory=set)
+    location: set[str] = field(default_factory=set)
+    finding: set[str] = field(default_factory=set)
+
+    def __ior__(self, other: Facts) -> Facts:
+        for name in vars(self):
+            getattr(self, name).update(getattr(other, name))
+        return self
+
+
+def _norm_number(text: str) -> str:
+    try:
+        return format(Decimal(text).normalize(), "f")
+    except InvalidOperation:
+        return text
+
+
+def _norm_date(kind: str, groups: tuple[str, ...]) -> str:
+    if kind in ("ym", "my"):
+        y, m = (groups[0], groups[1]) if kind == "ym" else (groups[1], str(_MONTHS.index(groups[0][:3].lower()) + 1))
+        return f"{y}/{int(m):02d}"
+    if kind == "ymd":
+        y, m, d = groups
+    elif kind == "mdy":
+        m, d, y = str(_MONTHS.index(groups[0][:3].lower()) + 1), groups[1], groups[2]
+    else:
+        d, m, y = groups[0], str(_MONTHS.index(groups[1][:3].lower()) + 1), groups[2]
+    try:
+        return date(int(y), int(m), int(d)).strftime("%Y/%m/%d")
+    except ValueError:
+        return f"invalid:{y}/{m}/{d}"
+
+
+def _blank(text: str, match: re.Match) -> str:
+    return text[:match.start()] + " " * (match.end() - match.start()) + text[match.end():]
+
+
+def _side_of(lobe: str) -> str:
+    return "right" if lobe.startswith("R") else "left"
+
+
+def extract(text: str, keyword: bool = False) -> Facts:
+    """從一段文字抽出大小、數字、日期、肺葉、左右側、部位與發現詞。keyword=True 時也認單一字母的 R／L。"""
+    facts = Facts()
+    for pattern, kind in _DATES:
+        for m in list(pattern.finditer(text)):
+            facts.dates.add(_norm_date(kind, m.groups()))
+            text = _blank(text, m)
+    for m in list(_SIZE.finditer(text)):
+        for n in re.findall(_NUM, m.group(1)):
+            facts.sizes.add((_norm_number(n), m.group(2).lower()))
+        text = _blank(text, m)
+    facts.numbers.update(_norm_number(m.group()) for m in _NUMBER.finditer(text))
+    facts.numbers.update(_NUMBER_WORDS[m.group(1).lower()] for m in _NUMBER_WORD.finditer(text))
+
+    for m in _LOBE_ABBR.finditer(text):
+        facts.lobes.add(m.group(1).upper())
+    for m in _LOBE_NAME.finditer(text):
+        side = m.group(1)[0].upper()
+        for level in filter(None, (m.group(2), m.group(3))):
+            facts.lobes.add(f"{side}{level[0].upper()}L")
+    if _LINGULA.search(text):
+        facts.lobes.add("Lingula")
+
+    for m in _SIDE_WORD.finditer(text):
+        word = m.group(1).lower()
+        facts.sides.add("right" if word in ("right", "rt") else "left" if word in ("left", "lt") else "bilateral")
+    if keyword:
+        for m in _SIDE_LETTER.finditer(text):
+            facts.sides.add("right" if m.group(1) == "R" else "left")
+
+    for name, kind, pattern in _TERMS:
+        for m in list(pattern.finditer(text)):
+            getattr(facts, kind).add(name)
+            text = _blank(text, m)
+    return facts
+
+
+def _allowed(texts: list[str], lobes: set[str], cmp_date: str | None) -> Facts:
+    allowed = Facts()
+    for t in texts:
+        allowed |= extract(t, keyword=True)
+    allowed.lobes |= lobes
+    allowed.numbers |= {n for n, _ in allowed.sizes}
+    allowed.sides |= {_side_of(lobe) for lobe in allowed.lobes}
+    if {"right", "left"} <= allowed.sides:
+        allowed.sides.add("bilateral")
+    if cmp_date:
+        allowed.dates.add(cmp_date)
+    return allowed
+
+
+def check_text(text: str, allowed: Facts) -> list[str]:
+    found = extract(text)
+    return [_ISSUES[name] for name in _ISSUES if getattr(found, name) - getattr(allowed, name)]
+
+
+# ---------- 解析 LLM 輸出並比對 ----------
+
+def _clean(text) -> str | None:
+    if not isinstance(text, str):
+        return None
+    text = " ".join(text.split())
+    return text or None
+
+
+def _sources(value) -> list[str]:
+    return [s for s in value if isinstance(s, str)] if isinstance(value, list) else []
+
+
+@dataclass
+class _Checked:
+    sentences: dict[str, list[Sentence]]           # 單位 id → 句子（LLM 沒有產生的單位不在內）
+    uncovered: list[str]                           # 有關鍵字沒有寫進句子的單位 id
+    impression: list[tuple[tuple, ImpressionItem]]  # (排序鍵, 項目)
+    impression_units: set[str]                     # Impression 有涵蓋的單位 id
+
+
+def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
+    by_id = {u.id: u for u in units}
+    item_unit = {i.id: u.id for u in units for i in u.items}
+    allowed = {u.id: _allowed([i.text for i in u.items] + [u.location or ""], set(u.lobes), cmp_date)
+               for u in units}
+
+    sentences: dict[str, list[Sentence]] = {}
+    cited: dict[str, set[str]] = {u.id: set() for u in units}
+    findings = output.get("findings") if isinstance(output, dict) else None
+    for entry in findings if isinstance(findings, list) else []:
+        uid = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(uid, str) or uid not in by_id or uid in sentences:
+            continue
+        out: list[Sentence] = []
+        raw = entry.get("sentences")
+        for s in raw if isinstance(raw, list) else []:
+            text = _clean(s.get("text")) if isinstance(s, dict) else None
+            if text is None:
+                continue
+            sources = _sources(s.get("sources"))
+            issues = check_text(text, allowed[uid])
+            own = [x for x in sources if item_unit.get(x) == uid]
+            if not sources or not any(x in item_unit for x in sources):
+                issues.append(NO_SOURCE)
+            elif len(own) < len(sources):
+                issues.append(WRONG_SOURCE)
+            cited[uid].update(own)
+            out.append(Sentence(text, tuple(issues)))
+        if out:
+            sentences[uid] = out
+
+    uncovered = [uid for uid in sentences if cited[uid] != {i.id for i in by_id[uid].items}]
+
+    impression: list[tuple[tuple, ImpressionItem]] = []
+    covered: set[str] = set()
+    raw_imp = output.get("impression") if isinstance(output, dict) else None
+    for s in raw_imp if isinstance(raw_imp, list) else []:
+        text = _clean(s.get("text")) if isinstance(s, dict) else None
+        if text is None:
+            continue
+        uids = {item_unit[x] for x in _sources(s.get("sources")) if x in item_unit}
+        scope = [by_id[x] for x in sorted(uids)] or units
+        context = Facts()
+        for u in scope:
+            context |= allowed[u.id]
+        issues = check_text(text, context)
+        if not uids:
+            issues.append(NO_SOURCE)
+        covered |= uids
+        key = min((by_id[x].order for x in uids), default=(9, 0))
+        impression.append((key, ImpressionItem(text, "llm", tuple(issues))))
+    return _Checked(sentences, uncovered, impression, covered)
+
+
+def check_examples() -> list[str]:
+    """prompt 內的範例逐句比對後的所有標示與提醒；應為空。"""
+    problems: list[str] = []
+    for n, ex in enumerate(EXAMPLES, 1):
+        units = []
+        for f in ex["input"]["findings"]:
+            loc = f.get("location")
+            lobes = tuple(sorted(extract(loc).lobes)) if loc else ()
+            units.append(Unit(id=f["id"], kind="lobe" if loc else "other", index=len(units), title=None,
+                              location=loc, lobes=lobes,
+                              items=tuple(Item(i["id"], i["text"]) for i in f["items"])))
+        checked = _verify(units, ex["output"], ex["input"].get("comparison_date"))
+        for uid, sents in checked.sentences.items():
+            problems += [f"範例 {n} {uid}：{i}" for s in sents for i in s.issues]
+        problems += [f"範例 {n} {uid}：有關鍵字沒有寫進句子" for uid in checked.uncovered]
+        problems += [f"範例 {n} 沒有產生 {u.id}" for u in units if u.id not in checked.sentences]
+        problems += [f"範例 {n} Impression：{i}" for _, item in checked.impression for i in item.issues]
+        problems += [f"範例 {n} Impression 缺少 {u.id}" for u in units if u.id not in checked.impression_units]
+    return problems
+
+
+# ---------- 組合 ----------
+
+async def write_sentences(parsed: ParsedKeywords, client: SupportsGenerateJson | None) -> SentenceResult:
+    """parsed 必須沒有錯誤。client 為 None 表示 LLM 未設定。"""
+    phrases = apply_phrases(parsed)
+    units = build_units(parsed)
+    warnings: list[str] = []
+    checked: _Checked | None = None
+
+    if units:
+        prompt = build_prompt(units, parsed.cmp_date)
+        if len(units) > MAX_LLM_UNITS or len(prompt) > MAX_PROMPT_CHARS:
+            warnings.append(f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文")
+        elif client is None:
+            warnings.append("LLM 未設定，異常句已放入關鍵字原文")
+        else:
+            try:
+                output = await client.generate_json(prompt, SCHEMA)
+            except LLMBusy:
+                warnings.append("LLM 忙碌中（排隊逾時），異常句已放入關鍵字原文")
+            except LLMTruncated:
+                warnings.append("LLM 輸出太長被截斷，異常句已放入關鍵字原文；可減少一次輸入的項目")
+            except LLMConfigError:
+                warnings.append("LLM 設定有誤（請管理者檢查環境變數），異常句已放入關鍵字原文")
+            except LLMError:
+                warnings.append("LLM 無法使用，異常句已放入關鍵字原文")
+            else:
+                checked = _verify(units, output, parsed.cmp_date)
+
+    # 段落：句型與 LLM 依輸入順序，肺葉在前、other 在後
+    blocks: list[tuple[tuple, Paragraph, Unit | None]] = []
+    for m in phrases.matched:
+        blocks.append(((0, m.finding), Paragraph("lobe", m.finding, m.title, "phrase", (Sentence(m.text),)), None))
+    for u in units:
+        if checked and u.id in checked.sentences:
+            para = Paragraph(u.kind, u.index, u.title, "llm", tuple(checked.sentences[u.id]))
+        else:
+            para = Paragraph(u.kind, u.index, u.title, "keywords", (Sentence(u.keyword_text),))
+        blocks.append((u.order, para, u))
+    blocks.sort(key=lambda b: b[0])
+    paragraphs = tuple(p for _, p, _ in blocks)
+    number = {u.id: n for n, (_, _, u) in enumerate(blocks, 1) if u}
+
+    if checked:
+        for u in units:
+            if u.id not in checked.sentences:
+                warnings.append(f"第 {number[u.id]} 段 LLM 沒有產生句子，已放入關鍵字原文")
+        warnings += [f"第 {number[uid]} 段有關鍵字沒有寫進句子" for uid in checked.uncovered]
+
+    # Impression：依輸入順序；LLM 漏掉的段落放關鍵字原文；D 的追蹤句放最後
+    items: list[tuple[tuple, ImpressionItem]] = [
+        ((0, m.finding), ImpressionItem(m.impression, "phrase")) for m in phrases.matched]
+    if checked:
+        items += checked.impression
+    for u in units:
+        if not checked or u.id not in checked.impression_units:
+            items.append((u.order, ImpressionItem(u.keyword_impression, "keywords")))
+            if checked:
+                warnings.append(f"Impression 缺少第 {number[u.id]} 段的發現，已放入關鍵字原文")
+    items.sort(key=lambda x: x[0])
+    impression = [item for _, item in items]
+    if phrases.impression_tail:
+        impression.append(ImpressionItem(phrases.impression_tail, "phrase"))
+
+    recommendation = parsed.rec if parsed.rec and not phrases.rec_used else None
+    return SentenceResult(paragraphs, tuple(impression), tuple(warnings), recommendation)

@@ -35,14 +35,14 @@
 13. **反向測試**：從 `data/samples/free_text/` 每份報告抽出關鍵字，重新產生後與原文比對，統計差異。
    **模型與推論伺服器比較**（併入本項，在 #11、#12 完成後做；見 docs/decisions.md 2026/12/21）
    > 用同一組反向測試資料比較候選模型，選出正式環境用的模型與推論伺服器。比較程式放在 `bench/`（不放進 `pytest`，CI 不跑），以 `LLMClient` 呼叫，換模型或伺服器只改環境變數。
-   > - 候選模型：Qwen3-8B（開發基準）、Qwen3.5-9B、Gemma 4 E4B；Mac mini 記憶體 24GB 以上時加 Gemma 4 12B。一律 4-bit、`temperature` 0、**關閉思考模式**（用 #11 加上的設定；各伺服器方式不同，結果要記錄用了哪種方式，並確認輸出沒有 `<think>` 段落）。
+   > - 候選模型：Qwen3-8B（開發基準）、Qwen3.5-9B、Gemma 4 E4B；Mac mini 為 16GB，不試 12B 以上。一律 4-bit、`temperature` 0、**關閉思考模式**（用 #11 加上的設定；各伺服器方式不同，結果要記錄用了哪種方式，並確認輸出沒有 `<think>` 段落）。
    > - 比較項目（每個模型、每份範例各跑一次）：
    >   1. JSON 解析成功率；
    >   2. 多寫的內容：輸出中出現關鍵字沒有的數字（大小、日期）、左右側、肺葉的句數，用 #11 的逐句比對程式計算（規則 2，最重要）；
    >   3. 速度：單一請求的時間（含第一次載入模型），以及同時 3、5 個請求時每個請求的等待時間；
-   >   4. 醫師盲評：同一份關鍵字的各模型輸出打亂順序、不標模型名稱，請醫師選最接近自己寫法的。
    > - 推論伺服器：在 Mac mini 上用同一個模型比較 Ollama 與 llama.cpp `llama-server`，同時 1、3、5 個請求的等待時間。`LLMClient` 預設 `LLM_MAX_CONCURRENT=1` 會在程式內排隊，測同時請求時要把它設成與伺服器同時處理數相同（`OLLAMA_NUM_PARALLEL`、`llama-server --parallel`，例如都設 4），否則兩者測出來一樣；同時記錄記憶體用量（每多一個同時請求就多一份 KV cache）。
-   > - 只用 `data/samples/` 的去識別化資料，不可用真實病人資料。盲評用的輸出檔放在 repo 外、不 commit，評完刪除。
+   > - 只用 `data/samples/` 的去識別化資料，不可用真實病人資料。不做醫師盲評：醫師在最後審閱時把關，有問題會回報。
+   > - report_03、06、09 的句子是 prompt 的範例（`app/prompts/sentence_examples.yaml`），統計時排除或另外列出。
    > - 結果整理成表（只放統計數字，不放輸出原文），寫入 `docs/decisions.md` 選定的那一列。若正式環境改用 Ollama 以外的伺服器，`CLAUDE.md` 與 docs/spec.md「部署架構」要由人修改。
 
 ## 共通（專案骨架完成後即可做）
@@ -52,7 +52,7 @@
 
 15. **安裝與更新**（`docs/deploy.md`）：離線更新包、`update.command`／`rollback.command`、失敗自動回滾、`/health` 回報版本號。之後最小前端（#7）的畫面要顯示版本號（取自 `/health` 或 `app.version`）。
 
-16. **非同步產生與排隊位置**（在 #11 接上 LLM 之後做；見 docs/decisions.md 2026/12/21。結果保留方式與時限待醫師確認，見 docs/spec.md 待確認清單）
+16. **非同步產生與排隊位置**（在 #11 接上 LLM 之後做；見 docs/decisions.md 2026/12/21。排隊等待上限與數量待醫師確認，見 docs/spec.md 待確認清單）
    > 以 Python 標準庫 `asyncio` 在記憶體中實作工作佇列，取代 `app/llm.py` 只用 Semaphore 的同步等待，不使用 Redis、Celery 等外部服務。
    > - `POST /api/drafts` 立即回傳工作編號與規則產生的部分（正常句、常見句型、勾選表、分期）；前端每 1–2 秒查詢 `GET /api/drafts/{id}`，顯示「排隊中，前面還有 N 位」「產生中」，完成後補上異常句與 Impression。
    > - 依抵達順序處理，同時生成數仍受 `LLM_MAX_CONCURRENT` 限制。

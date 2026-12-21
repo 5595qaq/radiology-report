@@ -1,0 +1,57 @@
+# LLM 寫異常句的 few-shot 範例（app/sentences.py 使用）。
+#
+# output 的句子取自 data/samples/free_text 的醫師原文（report_03、06、09，不用已知有錯誤的 01、08、11、14、19）；
+# input 的關鍵字由開發者依原文整理。原文中關鍵字沒有的內容（例如 report_09 的「R/O includes infectious...」、
+# report_03 的「without evidence of recurrent disease」）已刪去，避免教 LLM 多寫。
+# 範例內容待醫師確認；這三份報告在任務 #13 的反向測試中要排除或另外標示（範例會讓結果偏好）。
+# 測試 test_examples_pass_the_checker 確認範例本身不會被逐句比對標示。
+
+- source: report_09, report_06
+  input:
+    comparison_date: null
+    findings:
+      - id: F1
+        location: right upper lobe
+        items:
+          - {id: F1.1, text: cavity lesion with thick wall 55.4mm}
+      - id: F2
+        location: left upper lobe
+        items:
+          - {id: F2.1, text: dense opacity 2.3cm}
+          - {id: F2.2, text: adjacent linear infiltration}
+  output:
+    findings:
+      - id: F1
+        sentences:
+          - {text: "A cavity lesion with a thick wall measuring 55.4 mm in the right upper lobe.", sources: [F1.1]}
+      - id: F2
+        sentences:
+          - {text: "There is a dense opacity measuring 2.3 cm with adjacent linear infiltration.", sources: [F2.1, F2.2]}
+    impression:
+      - {text: "Thick-walled cavity lesion in the right upper lobe measuring 55.4 mm.", sources: [F1.1]}
+      - {text: "Dense opacity with adjacent linear infiltration in the left upper lobe, measuring 2.3 cm.", sources: [F2.1, F2.2]}
+
+- source: report_03, report_09
+  input:
+    comparison_date: null
+    findings:
+      - id: F1
+        location: left lower lobe
+        items:
+          - {id: F1.1, text: post-surgical changes}
+          - {id: F1.2, text: prior lobectomy}
+      - id: O1
+        location: null
+        items:
+          - {id: O1.1, text: "atherosclerotic plaques, coronary arteries"}
+  output:
+    findings:
+      - id: F1
+        sentences:
+          - {text: "Post-surgical changes are noted in the left lower lobe consistent with prior lobectomy.", sources: [F1.1, F1.2]}
+      - id: O1
+        sentences:
+          - {text: "Atherosclerotic plaques present in the coronary arteries.", sources: [O1.1]}
+    impression:
+      - {text: "Post-surgical changes in the left lower lobe consistent with prior lobectomy.", sources: [F1.1, F1.2]}
+      - {text: "Atherosclerotic plaques in the coronary arteries.", sources: [O1.1]}

@@ -6,7 +6,7 @@ import json
 import httpx
 import pytest
 
-from app.llm import LLMBusy, LLMClient, LLMError
+from app.llm import LLMBusy, LLMClient, LLMError, LLMTruncated
 
 SENTINEL = "SENTINEL_1234"
 
@@ -317,7 +317,7 @@ def test_errors_do_not_leak_prompt_or_response(response):
 
 def test_truncated_output_is_reported_as_truncated():
     client = make_client(lambda r: chat_reply('{"a": "b', finish_reason="length"))
-    with pytest.raises(LLMError, match="截斷"):
+    with pytest.raises(LLMTruncated, match="截斷"):
         asyncio.run(client.generate_json("p"))
 
 
@@ -380,3 +380,72 @@ def test_invalid_timeout_is_rejected(name, value, monkeypatch):
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
         LLMClient(model="m")
+
+
+# ---------- 關閉思考模式等伺服器專屬欄位（LLM_EXTRA_BODY）、輸出長度上限 ----------
+
+def _capture_body(**kwargs):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return ollama_reply({"ok": True})
+
+    client = make_client(handler, **kwargs)
+    asyncio.run(client.generate_json("p"))
+    return seen["body"]
+
+
+def test_extra_body_from_environment_is_merged(monkeypatch):
+    monkeypatch.setenv("LLM_EXTRA_BODY", '{"chat_template_kwargs": {"enable_thinking": false}}')
+    body = _capture_body()
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["model"] == "test-model"
+
+
+def test_no_extra_body_by_default(monkeypatch):
+    monkeypatch.delenv("LLM_EXTRA_BODY", raising=False)
+    body = _capture_body()
+    assert set(body) == {"model", "messages", "response_format", "temperature", "max_tokens", "stream"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['{"model": "other"}', '{"messages": []}', '{"stream": true}', '{"temperature": 1}',
+     '{"response_format": {}}', '{"max_tokens": 9}', "[1, 2]", "not json"],
+    ids=["model", "messages", "stream", "temperature", "response_format", "max_tokens", "not-object", "invalid"],
+)
+def test_invalid_extra_body_is_rejected(value, monkeypatch):
+    """不可用額外欄位蓋掉程式控制的欄位（例如 stream、temperature）。"""
+    monkeypatch.setenv("LLM_EXTRA_BODY", value)
+    with pytest.raises(ValueError, match="LLM_EXTRA_BODY"):
+        LLMClient(model="m")
+
+
+def test_invalid_extra_body_message_does_not_echo_value(monkeypatch):
+    monkeypatch.setenv("LLM_EXTRA_BODY", f"{{{SENTINEL}")
+    with pytest.raises(ValueError) as excinfo:
+        LLMClient(model="m")
+    assert SENTINEL not in str(excinfo.value)
+    assert excinfo.value.__context__ is None
+
+
+def test_max_tokens_default_and_environment(monkeypatch):
+    monkeypatch.delenv("LLM_MAX_TOKENS", raising=False)
+    assert _capture_body()["max_tokens"] == 4096
+    monkeypatch.setenv("LLM_MAX_TOKENS", "300")
+    assert _capture_body()["max_tokens"] == 300
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_invalid_max_tokens_is_rejected(value, monkeypatch):
+    monkeypatch.setenv("LLM_MAX_TOKENS", value)
+    with pytest.raises(ValueError, match="LLM_MAX_TOKENS"):
+        LLMClient(model="m")
+
+
+def test_leading_think_block_is_removed():
+    """思考模式沒關掉時，輸出前面的 <think> 段落不可讓 JSON 解析失敗。"""
+    reply = chat_reply('<think>\nreasoning {"x": 1}\n</think>\n\n{"sentence": "ok"}')
+    client = make_client(lambda r: reply)
+    assert asyncio.run(client.generate_json("p")) == {"sentence": "ok"}
