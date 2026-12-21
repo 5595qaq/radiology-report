@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -20,11 +21,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.checks import MAX_CHARS, char_count
 from app.formats import ReportInput, render
 from app.keywords import parse_keywords
-from app.llm import LLMClient, MisconfiguredClient
+from app.llm import DEFAULT_QUEUE_TIMEOUT, LLMClient, MisconfiguredClient
 from app.report_checks import check_report
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
 from app.revision import parse_form, revise
-from app.sentences import write_sentences
+from app.drafts import NOT_FOUND, QUEUE_FULL, DraftQueue, queue_settings
+from app.sentences import LLM_NOT_CONFIGURED, SentenceResult, assemble, plan_sentences
 
 logger = logging.getLogger(__name__)
 
@@ -175,23 +177,74 @@ async def get_llm() -> LLMClient | MisconfiguredClient | None:
     return _llm
 
 
+_drafts: DraftQueue | None = None
+_drafts_loop = None
+
+
+async def get_drafts(llm=Depends(get_llm)) -> DraftQueue | None:
+    """LLM 未設定時回傳 None。佇列綁定目前的 event loop（測試每個 TestClient 換新的 loop 時重建）。"""
+    global _drafts, _drafts_loop
+    if llm is None:
+        return None
+    loop = asyncio.get_running_loop()
+    if _drafts is None or _drafts_loop is not loop or _drafts.client is not llm:
+        if _drafts is not None and _drafts_loop is loop:
+            _drafts.close()                  # 同一個 loop 上換 client：舊工作取消，避免超過同時生成數
+        max_wait, max_queued = queue_settings()
+        _drafts = DraftQueue(llm, getattr(llm, "max_concurrent", 1), max_wait, max_queued)
+        _drafts_loop = loop
+    return _drafts
+
+
+def current_drafts() -> DraftQueue | None:
+    """背景清理用：目前 event loop 上的佇列。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return _drafts if _drafts_loop is loop else None
+
+
+async def _sentences_via_queue(parsed, drafts: DraftQueue | None) -> SentenceResult:
+    """同步版也走草稿佇列，兩條路共用同一個先到先處理的順序與同時生成數。"""
+    plan = plan_sentences(parsed)
+    if plan.prompt is None:
+        return assemble(plan, None, plan.warnings)
+    if drafts is None:
+        return assemble(plan, None, [*plan.warnings, LLM_NOT_CONFIGURED])
+    # 同步呼叫的排隊上限沿用 LLM_QUEUE_TIMEOUT（預設 30 秒），不等到 DRAFT_MAX_WAIT
+    job = drafts.submit(plan, wait=True, max_wait=getattr(drafts.client, "queue_timeout", DEFAULT_QUEUE_TIMEOUT))
+    if job is None:
+        return assemble(plan, None, [*plan.warnings, QUEUE_FULL])
+    try:
+        await job.waiter
+        if job.result is None:
+            raise RuntimeError("草稿組合失敗")   # 由 middleware 回固定的錯誤訊息
+        return job.result
+    finally:
+        drafts.discard(job)
+
+
 @router.post("/sentences")
 async def sentences(request: ParseRequest,
-                    llm: LLMClient | MisconfiguredClient | None = Depends(get_llm)) -> dict:
+                    drafts: DraftQueue | None = Depends(get_drafts)) -> dict:
     """關鍵字 → 常見句型＋LLM 寫的異常段落與 Impression，每句附逐句比對的標示（只提醒、不擋）。"""
     parsed = parse_keywords(request.text)
     if parsed.errors:
         return {"errors": list(parsed.errors), "paragraphs": [], "impression": [], "recommendation": None,
                 "warnings": []}
-    result = await write_sentences(parsed, llm)
+    result = await _sentences_via_queue(parsed, drafts)
     sources = [p.source for p in result.paragraphs]
     flagged = sum(bool(s.issues) for p in result.paragraphs for s in p.sentences)
     flagged += sum(bool(i.issues) for i in result.impression)
     logger.info("sentences format=%s phrase=%d llm=%d keywords=%d flagged=%d warnings=%d",
                 parsed.format, sources.count("phrase"), sources.count("llm"), sources.count("keywords"),
                 flagged, len(result.warnings))
+    return {"errors": [], **_sentence_json(result)}
+
+
+def _sentence_json(result: SentenceResult) -> dict:
     return {
-        "errors": [],
         "paragraphs": [
             {"kind": p.kind, "index": p.index, "title": p.title, "source": p.source,
              "sentences": [{"text": s.text, "issues": list(s.issues)} for s in p.sentences]}
@@ -201,6 +254,46 @@ async def sentences(request: ParseRequest,
         "recommendation": result.recommendation,
         "warnings": list(result.warnings),
     }
+
+
+# ---------- #16 非同步產生：排隊與查詢 ----------
+
+@router.post("/drafts")
+async def create_draft(request: ParseRequest, drafts: DraftQueue | None = Depends(get_drafts)) -> dict:
+    """先回規則部分（常見句型；交給 LLM 的段落暫放關鍵字原文，source 為 pending）與工作編號。
+    不需要 LLM、LLM 未設定或排隊已滿時 id 為 null、status 為 done，result 即最後結果。"""
+    parsed = parse_keywords(request.text)
+    if parsed.errors:
+        return {"errors": list(parsed.errors), "id": None, "status": None, "ahead": None, "result": None}
+    plan = plan_sentences(parsed)
+    job = None
+    if plan.prompt is None:
+        result = assemble(plan, None, plan.warnings)
+    elif drafts is None:
+        result = assemble(plan, None, [*plan.warnings, LLM_NOT_CONFIGURED])
+    else:
+        job = drafts.submit(plan)
+        if job is None:
+            result = assemble(plan, None, [*plan.warnings, QUEUE_FULL])
+        else:
+            result = assemble(plan, None, plan.warnings, pending=True)
+    logger.info("drafts format=%s units=%d queued=%s", parsed.format, len(plan.units), job is not None)
+    if job is None:
+        return {"errors": [], "id": None, "status": "done", "ahead": None, "result": _sentence_json(result)}
+    view = drafts.view(job.id)
+    return {"errors": [], "id": job.id, "status": view["status"], "ahead": view["ahead"],
+            "result": _sentence_json(result)}
+
+
+@router.get("/drafts/{job_id}")
+async def get_draft(job_id: str, drafts: DraftQueue | None = Depends(get_drafts)):
+    """queued／running：result 為 null，ahead 是前面還有幾份；done／failed：result 為最後結果。"""
+    view = drafts.view(job_id) if drafts is not None and len(job_id) <= 64 else None
+    if view is None:
+        return JSONResponse(status_code=404, content={"errors": [NOT_FOUND]}, headers=NO_STORE)
+    result = view["result"]
+    return {"errors": [], "id": view["id"], "status": view["status"], "ahead": view["ahead"],
+            "result": _sentence_json(result) if result is not None else None}
 
 
 # ---------- 輸入驗證錯誤：不回填輸入內容 ----------

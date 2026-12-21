@@ -251,6 +251,8 @@ REQUESTS = [
     ("post", "/api/lung-form/revise", {"original_text": SENTINEL, "revised": {"imaging_date": "2026/09/30"},
                                        "conf_date": SENTINEL}),
     ("post", "/api/report", f'{{"format": "{SENTINEL}"'),        # JSON 格式錯誤
+    ("post", "/api/drafts", {"text": f"格式: Z\n{SENTINEL}\n"}),
+    ("get", f"/api/drafts/{SENTINEL}", None),
 ]
 
 
@@ -259,14 +261,24 @@ REQUESTS = [
 def test_no_report_content_in_logs(log_file, caplog, llm):
     app.dependency_overrides[get_llm] = lambda: llm
     try:
-        client = TestClient(app, raise_server_exceptions=False)
-        for method, path, body in REQUESTS:
-            if isinstance(body, str):
-                r = client.request(method, path, content=body, headers={"content-type": "application/json"})
-            else:
-                r = client.request(method, path, json=body)
-            if r.status_code >= 400:
-                assert SENTINEL not in r.text, (path, r.status_code)
+        # with：背景的草稿工作要留在同一個 event loop
+        with TestClient(app, raise_server_exceptions=False) as client:
+            for method, path, body in REQUESTS:
+                if isinstance(body, str):
+                    r = client.request(method, path, content=body, headers={"content-type": "application/json"})
+                else:
+                    r = client.request(method, path, json=body)
+                if r.status_code >= 400:
+                    assert SENTINEL not in r.text, (path, r.status_code)
+            # 非同步產生：送出、查詢到完成或失敗，錯誤訊息不可帶出內容
+            job = client.post("/api/drafts", json={"text": KEYWORDS}).json()
+            assert job["id"]
+            for _ in range(50):
+                status = client.get(f"/api/drafts/{job['id']}").json()
+                if status["status"] in ("done", "failed"):
+                    break
+            assert status["status"] in ("done", "failed")
+            assert SENTINEL not in repr(status["result"]["warnings"])
     finally:
         app.dependency_overrides.clear()
     text = all_logs(caplog, log_file)

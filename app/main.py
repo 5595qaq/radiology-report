@@ -1,5 +1,6 @@
 """FastAPI 進入點：API 與 web/ 的單頁網頁。"""
 
+import asyncio
 import logging
 import os
 import time
@@ -11,7 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import NO_STORE, router as api_router, validation_error_handler
+from app.api import NO_STORE, current_drafts, router as api_router, validation_error_handler
+from app.drafts import SWEEP_INTERVAL
 from app.logs import config_version, configure_logging, describe_exception
 from app.version import __version__
 
@@ -26,7 +28,27 @@ _error_log = logging.getLogger("app.error")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logging.getLogger("app").info("啟動 version=%s config=%s", __version__, config_version())
-    yield
+    sweeper = asyncio.create_task(_sweep_drafts())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        drafts = current_drafts()
+        if drafts is not None:
+            drafts.close()
+
+
+async def _sweep_drafts() -> None:
+    """定期清理草稿佇列：沒有人查詢時，醫師離開的工作也要取消、過期的結果也要刪除。"""
+    while True:
+        await asyncio.sleep(SWEEP_INTERVAL)
+        drafts = current_drafts()
+        if drafts is None:
+            continue
+        try:
+            drafts.sweep()
+        except Exception as exc:
+            _error_log.error("草稿清理錯誤 %s", describe_exception(exc))
 
 
 app = FastAPI(title="胸部 CT 報告草稿", version=__version__, lifespan=lifespan)
