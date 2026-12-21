@@ -195,5 +195,6 @@ rec: biopsy or imaging 3m
 - 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
 - 關鍵字輸入格式沒有涵蓋的欄位要怎麼寫：B 的原發癌（`Clinic information`）與簡稱、D 的 `CLINICAL INFORMATION`、A 的 Comparison 中「穩定的項目」；肺以外的非肺葉段落（如 D 的 Vessels、B 的 Mediastinum 異常）用什麼名稱輸入
 - 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
+- 常見句型的觸發寫法：穩定 GGO 目前要寫 `GGO 4 mm, stable`、術後變化要寫 `post-op thickening + stitches, stable`，其他寫法（例如 `no change`、cm）改由 LLM 寫；多個肺葉的術後變化（report_16 的 `right upper,left upper lobe`）是否也要用句型；D 的 12 個月追蹤句只在 `rec` 只寫 12 個月追蹤時使用，其他月數是否也有固定句
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
 - 非同步產生草稿（`docs/tasks.md` #16）：草稿結果會在伺服器**記憶體**中保留到醫師取走後 1 分鐘、最多 10 分鐘（不寫硬碟、不寫 log，程式重開即消失），是否符合「資料儲存」一節的「不保存輸入與輸出」；排隊最多可等幾分鐘（暫定 5 分鐘）、最多幾份同時排隊（暫定 20 份）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認

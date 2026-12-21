@@ -55,6 +55,7 @@ class Format:
     numbered_sections: bool        # D：段落標題加編號
     all_normal: str | None         # 沒有異常時的 Impression（B）
     recommendation: tuple[str, str] | None   # (標題, 預設句)
+    phrases: tuple[tuple[str, str], ...] = ()   # 常見句型（醫師原文），由 app/phrases.py 使用
 
     @property
     def placeholders(self) -> set[str]:
@@ -95,6 +96,7 @@ def _load(path: Path) -> Format:
         sections=tuple(sections), free=free, numbered_sections=numbered,
         all_normal=(cfg.get("impression") or {}).get("all_normal"),
         recommendation=(rec["title"], rec["default"]) if rec else None,
+        phrases=tuple((cfg.get("phrases") or {}).items()),
     )
     if fmt.id != path.stem:
         raise ValueError(f"{path.name}: id 與檔名不符")
