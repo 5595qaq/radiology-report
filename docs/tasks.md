@@ -41,6 +41,18 @@
 
 15. **安裝與更新**（`docs/deploy.md`）：離線更新包、`update.command`／`rollback.command`、失敗自動回滾、`/health` 回報版本號。之後最小前端（#7）的畫面要顯示版本號（取自 `/health` 或 `app.version`）。
 
+16. **非同步產生與排隊位置**（在 #11 接上 LLM 之後做；見 docs/decisions.md 2026/12/21。結果保留方式與時限待醫師確認，見 docs/spec.md 待確認清單）
+   > 以 Python 標準庫 `asyncio` 在記憶體中實作工作佇列，取代 `app/llm.py` 只用 Semaphore 的同步等待，不使用 Redis、Celery 等外部服務。
+   > - `POST /api/drafts` 立即回傳工作編號與規則產生的部分（正常句、常見句型、勾選表、分期）；前端每 1–2 秒查詢 `GET /api/drafts/{id}`，顯示「排隊中，前面還有 N 位」「產生中」，完成後補上異常句與 Impression。
+   > - 依抵達順序處理，同時生成數仍受 `LLM_MAX_CONCURRENT` 限制。
+   > - 排隊上限另設，不沿用同步版 30 秒的 `LLM_QUEUE_TIMEOUT`：`DRAFT_MAX_WAIT`（排隊最久幾秒，暫定 300）、`DRAFT_MAX_QUEUED`（最多幾份排隊，暫定 20，超過時直接回報忙碌、只給規則部分）。
+   > - 工作狀態：`queued`、`running`、`done`、`failed`。排隊逾時、LLM 連線失敗、生成逾時、輸出不是 JSON 一律轉成 `failed`，附固定的中文訊息並保留規則部分；背景工作要接住所有例外，不可出現「Task exception was never retrieved」，訊息與 traceback 不含報告內容。
+   > - 醫師離開就取消：超過 30 秒沒有查詢的工作，排隊中的移出佇列、生成中的取消呼叫（Ollama 是否真的停止生成，依 docs/risks.md 實測）。
+   > - 結果只放記憶體，不寫入硬碟或 log。`done`／`failed` 的工作在第一次取走後再保留 60 秒（重新整理或回應遺失時可再取一次），最多保留 10 分鐘，然後刪除。
+   > - 工作編號用無法猜測的隨機值（`secrets.token_urlsafe`），不存在或已刪除的編號回傳相同的「找不到」。
+   >
+   > 測試：排隊位置正確、先到先處理、超過 `DRAFT_MAX_QUEUED` 回報忙碌、排隊逾時與每種 LLMError 都轉成 `failed` 且保留規則部分、沒有查詢的工作被取消、取走後 60 秒內可再取一次且之後刪除、最多 10 分鐘刪除、錯誤與查詢回應不含報告內容（`SENTINEL_1234`）。
+
 ## 之後
 
 - 請醫師試用，依回饋修改。
