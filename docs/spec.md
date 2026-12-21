@@ -197,5 +197,6 @@ rec: biopsy or imaging 3m
 - 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
 - 常見句型的觸發寫法：穩定 GGO 目前要寫 `GGO 4 mm, stable`、術後變化要寫 `post-op thickening + stitches, stable`，其他寫法（例如 `no change`、cm）改由 LLM 寫；多個肺葉的術後變化（report_16 的 `right upper,left upper lobe`）是否也要用句型；D 的 12 個月追蹤句只在 `rec` 只寫 12 個月追蹤時使用，其他月數是否也有固定句
 - LLM 寫異常句（`app/sentences.py`）：(1) prompt 範例（`app/prompts/sentence_examples.yaml`，取自 report_03、06、09 並刪去關鍵字沒有的內容）是否可用；(2) 逐句比對的部位詞與發現詞表是否需要增減（例如 post-op 與 stitches 視為同一類、decrease 與 response 視為同一類）；(3) 多個肺葉寫在同一行時，段落標題目前印 `Right Middle Lobe, Right Lower Lobe`；(4) `other` 的句子目前不放標題，放在報告哪個段落待定；(5) LLM 無法使用時改放關鍵字原文，Impression 印成 `LLL: part solid nodule 16.3mm, ...`，是否可以
+- 報告檢查（F6，`app/report_checks.py`）的判定方式請確認：(1) report_06（Findings 寫 `MLL`、Impression 寫 right lower lobe）與 report_16（上葉標題下寫 LLL 的病灶）不在 spec 列出的錯誤範例中，但程式判定為不一致，是否確為錯誤；(2) 檢查項 5 以 Impression 第一項當作主要病灶，與 Location 比對；(3) 檢查項 4 的判讀類別只分 malignant（meta、malignancy、carcinoma、tumor…）、indeterminate、benign（benign、inflammatory），是否要增加；(4) Findings 沒寫比較日期而 Impression 寫了（report_02、05、07）目前不提醒；(5) N2 未細分也列入檢查項 7
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
 - 非同步產生草稿（`docs/tasks.md` #16）：排隊最多可等幾分鐘（暫定 5 分鐘）、最多幾份同時排隊（暫定 20 份）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認

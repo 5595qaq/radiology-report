@@ -21,6 +21,7 @@ from app.checks import MAX_CHARS, char_count
 from app.formats import ReportInput, render
 from app.keywords import parse_keywords
 from app.llm import LLMClient, MisconfiguredClient
+from app.report_checks import check_report
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
 from app.revision import parse_form, revise
 from app.sentences import write_sentences
@@ -136,6 +137,12 @@ def report(data: ReportInput) -> dict:
         "chars": char_count(result.text) if result.text else 0,
         "max_chars": MAX_CHARS,
     }
+
+
+@router.post("/report/check")
+def report_check(request: ParseRequest) -> dict:
+    """F6 一致性、F7 拼字與日期、F8 字數：只提醒，不改寫。"""
+    return {"issues": [asdict(i) for i in check_report(request.text)]}
 
 
 @router.post("/keywords/parse")
