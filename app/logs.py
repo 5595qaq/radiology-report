@@ -11,17 +11,20 @@ from __future__ import annotations
 import hashlib
 import logging
 import logging.handlers
+import os
 import traceback
 from pathlib import Path
 
-RETENTION_DAYS = 30
+RETENTION_DAYS = 30          # 預設保留天數；可用環境變數 LOG_RETENTION_DAYS 調整
+MAX_RETENTION_DAYS = 3650    # 上限 10 年，擋掉打錯的數字
 LOG_FILE = "app.log"
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 _FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 
 def configure_logging(log_dir: str | Path | None) -> None:
-    """log_dir 有值時寫入 {log_dir}/app.log（每天午夜輪替，保留 30 天）。可重複呼叫，不會重複加 handler。"""
+    """log_dir 有值時寫入 {log_dir}/app.log（每天午夜輪替，保留 LOG_RETENTION_DAYS 天，預設 30）。
+    可重複呼叫，不會重複加 handler。"""
     logging.getLogger("app").setLevel(logging.INFO)
     # uvicorn 的存取紀錄含完整網址（query string 可能有內容）；改由 app.request 只記路由
     logging.getLogger("uvicorn.access").disabled = True
@@ -37,7 +40,7 @@ def configure_logging(log_dir: str | Path | None) -> None:
         if isinstance(h, logging.handlers.TimedRotatingFileHandler) and Path(h.baseFilename) == path.resolve():
             return
     handler = logging.handlers.TimedRotatingFileHandler(
-        path, when="midnight", backupCount=RETENTION_DAYS, encoding="utf-8")
+        path, when="midnight", backupCount=retention_days() or RETENTION_DAYS, encoding="utf-8")
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter(_FORMAT))
     # 只收本程式的紀錄（app、app.*）；其他套件的紀錄可能含網址或檔名，不寫進 app.log
@@ -45,6 +48,20 @@ def configure_logging(log_dir: str | Path | None) -> None:
     root.addHandler(handler)
     if root.level > logging.INFO or root.level == logging.NOTSET:
         root.setLevel(logging.INFO)
+    if retention_days() is None:
+        # handler 加上之後才提醒，才會寫進 app.log
+        logging.getLogger("app").warning(
+            "LOG_RETENTION_DAYS 設定有誤（須為 1–%d 的整數），改用預設 %d 天", MAX_RETENTION_DAYS, RETENTION_DAYS)
+
+
+def retention_days() -> int | None:
+    """LOG_RETENTION_DAYS（1–3650 的整數）；沒設定回傳預設值，設定有誤回傳 None（由呼叫端改用預設並提醒，不記設定值）。"""
+    raw = os.environ.get("LOG_RETENTION_DAYS", "").strip()
+    if not raw:
+        return RETENTION_DAYS
+    if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= MAX_RETENTION_DAYS:
+        return int(raw)
+    return None
 
 
 def _only_app(record: logging.LogRecord) -> bool:

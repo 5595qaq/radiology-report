@@ -58,6 +58,46 @@ def test_file_handler_rotates_daily_and_keeps_30_days(log_file):
     assert h.backupCount == RETENTION_DAYS == 30
 
 
+@pytest.fixture
+def configure_with_env(tmp_path, monkeypatch):
+    """設定 LOG_RETENTION_DAYS 後呼叫 configure_logging，回傳新加的 handler；結束後移除。"""
+    root = logging.getLogger()
+    saved = (root.handlers[:], root.level)
+    added = []
+
+    def run(value):
+        monkeypatch.setenv("LOG_RETENTION_DAYS", value)
+        configure_logging(tmp_path / value.strip().replace(" ", "_") if value.strip() else tmp_path / "blank")
+        new = [h for h in root.handlers if h not in saved[0] and h not in added]
+        added.extend(new)
+        (h,) = new
+        return h
+
+    yield run
+    for h in added:
+        root.removeHandler(h)
+        h.close()
+    root.setLevel(saved[1])
+
+
+def test_retention_days_from_env(configure_with_env):
+    assert configure_with_env("90").backupCount == 90
+    assert configure_with_env(" 7 ").backupCount == 7
+
+
+@pytest.mark.parametrize("value", ["", "abc", "0", "-5", "1.5", "100000"])
+def test_invalid_retention_days_falls_back_to_default_and_warns(configure_with_env, caplog, value):
+    caplog.set_level(logging.WARNING)
+    handler = configure_with_env(value)
+    assert handler.backupCount == RETENTION_DAYS
+    if value:
+        handler.flush()
+        file_text = Path(handler.baseFilename).read_text(encoding="utf-8")
+        for text in (caplog.text, file_text):
+            assert "LOG_RETENTION_DAYS" in text
+            assert f"={value}" not in text
+
+
 def test_configure_twice_does_not_duplicate_handlers(log_file):
     configure_logging(log_file.parent)
     handlers = [h for h in logging.getLogger().handlers if isinstance(h, logging.handlers.TimedRotatingFileHandler)]

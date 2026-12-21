@@ -12,7 +12,7 @@
   update.command      雙擊更新
   rollback.command    雙擊退回上一版
   env.sh              本機設定（自己建立，不會被更新覆蓋）
-  logs/app.log        程式的運作紀錄（每天午夜輪替，保留 30 天：app.log.2026-12-21 …）
+  logs/app.log        程式的運作紀錄（每天午夜輪替，預設保留 30 天，可用 `LOG_RETENTION_DAYS` 調整：app.log.2026-12-21 …）
   logs/server.log     uvicorn 啟動訊息與 stderr（launchd 寫入，不輪替）
   releases/0.1.0/  releases/0.2.0/   每版一個資料夾，最多保留 3 版
 ```
@@ -85,6 +85,8 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    #   llama.cpp／vLLM：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'（未實測）
    # 輸出上限（tokens），預設 4096：
    # export LLM_MAX_TOKENS=4096
+   # log 保留天數（1–3650），預設 30；設定有誤時用 30 天並在 app.log 提醒：
+   # export LOG_RETENTION_DAYS=30
    export PORT=8000
    # 啟用 HTTPS 時：
    # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
