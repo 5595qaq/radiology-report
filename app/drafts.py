@@ -150,6 +150,11 @@ class DraftQueue:
         else:
             self.jobs.pop(job.id, None)
 
+    def counts(self) -> dict:
+        """排隊、生成中、已完成但醫師還沒取走的份數（只有數量），給更新程式判斷重啟會不會中斷草稿。"""
+        unfetched = sum(1 for j in self.jobs.values() if j.status in ("done", "failed") and j.fetched is None)
+        return {"queued": len(self._queue), "running": len(self._running), "unfetched": unfetched}
+
     def close(self) -> None:
         """關閉時取消所有背景工作並清空。"""
         for job in list(self.jobs.values()):

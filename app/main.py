@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api import NO_STORE, current_drafts, router as api_router, validation_error_handler
 from app.drafts import SWEEP_INTERVAL
 from app.logs import config_version, configure_logging, describe_exception
+from app.llm import _is_loopback
 from app.version import __version__
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -74,6 +75,16 @@ async def log_requests(request: Request, call_next):
     return response
 # FastAPI 預設的 422 回應會附上輸入值；改成只寫類別（spec「Log」：不回填報告內容）
 app.add_exception_handler(RequestValidationError, validation_error_handler)
+
+
+@app.get("/health/drafts")
+async def health_drafts(request: Request):  # async：在 event loop 上執行，才找得到佇列
+    """草稿份數（不含內容）。更新與回滾前用來提醒：重啟服務會中斷記憶體中的草稿。
+    只給本機（更新程式）查詢：份數的變化看得出醫師的使用時段，不對院內網路公開。"""
+    if not _is_loopback(request.client.host if request.client else None):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    drafts = current_drafts()
+    return drafts.counts() if drafts is not None else {"queued": 0, "running": 0, "unfetched": 0}
 
 
 @app.get("/health")
