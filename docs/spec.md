@@ -131,7 +131,6 @@ rec: biopsy or imaging 3m
 - Mac mini 能否連到 GitHub（決定是否可用線上更新；不能則用 USB 更新包，見 `docs/deploy.md`）
 - 是否允許開發者遠端連線（VPN、遠端桌面）協助更新
 - Mac mini 的晶片是 Apple Silicon 還是 Intel（決定更新包的建置平台）
-- Mac mini 的記憶體大小（決定可用的模型大小：16GB 以 8–9B 為上限，24GB 以上可試 12–14B；見 `docs/tasks.md` #13）
 - Mac mini 能否設定自動登入；不能則服務需改為 LaunchDaemon（需管理員權限）
 - 由誰執行更新（醫師本人或院內 IT）
 
@@ -198,4 +197,4 @@ rec: biopsy or imaging 3m
 - 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
 - 常見句型的觸發寫法：穩定 GGO 目前要寫 `GGO 4 mm, stable`、術後變化要寫 `post-op thickening + stitches, stable`，其他寫法（例如 `no change`、cm）改由 LLM 寫；多個肺葉的術後變化（report_16 的 `right upper,left upper lobe`）是否也要用句型；D 的 12 個月追蹤句只在 `rec` 只寫 12 個月追蹤時使用，其他月數是否也有固定句
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
-- 非同步產生草稿（`docs/tasks.md` #16）：草稿結果會在伺服器**記憶體**中保留到醫師取走後 1 分鐘、最多 10 分鐘（不寫硬碟、不寫 log，程式重開即消失），是否符合「資料儲存」一節的「不保存輸入與輸出」；排隊最多可等幾分鐘（暫定 5 分鐘）、最多幾份同時排隊（暫定 20 份）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認
+- 非同步產生草稿（`docs/tasks.md` #16）：排隊最多可等幾分鐘（暫定 5 分鐘）、最多幾份同時排隊（暫定 20 份）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認
