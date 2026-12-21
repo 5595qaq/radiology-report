@@ -23,4 +23,6 @@
 | 更新後新版無法啟動，醫師無法使用 | 低 | 高 | 新版先在獨立資料夾安裝並跑測試；切換後健康檢查失敗自動回滾；`rollback.command` 手動退回；建議在無人使用時更新 |
 | 更新包與 Mac mini 不符（CPU 架構、Python 版本） | 中 | 中 | 更新包記錄平台，`update.py` 安裝前比對並拒絕；`release.yml` 的 runner 要與 Mac mini 相同（Apple Silicon／Intel 待確認） |
 | Mac mini 重開機後沒有登入，LaunchAgent 不啟動 | 中 | 中 | 請院內 IT 設定自動登入，或改用 LaunchDaemon（見 `docs/deploy.md`） |
+| 各家「OpenAI 相容」伺服器行為不一致：`json_schema` 支援程度、錯誤格式、中斷連線後是否停止生成；Ollama 的 `/v1` 無法在請求中設定上下文長度（`num_ctx`），few-shot prompt 超過預設長度時前面的內容會被截掉 | 中 | 中 | 程式一律自行驗證 JSON 與欄位，並逐句比對關鍵字（規則 2）；Mac mini 以 Ollama 的伺服器環境變數 `OLLAMA_CONTEXT_LENGTH` 設定上下文長度；換推論伺服器時重跑 `pytest -m llm` 與併發實測 |
+| LLM 伺服器移到另一台主機（例如 GB10）時，prompt（含關鍵字）以 http 明文經過院內網路，且違反「Ollama 只聽 127.0.0.1」 | 低 | 高 | 目前架構 A 不分機；要分機時先新增決策：LLM 伺服器加認證並只走 https（`app/llm.py` 在設定 `LLM_API_KEY` 時拒絕對非本機用 http），防火牆只允許後端主機 |
 | Mac mini 效能不足 | 低 | 中 | 4-bit 量化；必要時改用 3–4B 模型；規則部分不依賴 LLM |

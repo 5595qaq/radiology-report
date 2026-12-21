@@ -1,4 +1,8 @@
-"""呼叫本機 Ollama，並限制同時送出的請求數量。
+"""以 OpenAI 相容的 Chat Completions API 呼叫本機 LLM 伺服器，並限制同時送出的請求數量。
+
+使用 `POST {OLLAMA_URL}/v1/chat/completions`：Ollama、vLLM、TensorRT-LLM、llama.cpp server
+都支援這個格式，換主機或推論伺服器時只需改環境變數（見 docs/decisions.md）。
+不使用 openai 套件：它在未設定網址時預設連到 api.openai.com，設定漏掉就會把報告內容送出院外。
 
 多名醫師共用一台 Mac mini 上的 Ollama。以 asyncio.Semaphore 限制同時生成的數量，
 排隊超過 queue_timeout 就回報 LLMBusy，讓前端改給只有規則部分的草稿。
@@ -13,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import ipaddress
 import os
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -21,10 +27,12 @@ DEFAULT_OLLAMA_URL = "http://host.docker.internal:11434"
 DEFAULT_MAX_CONCURRENT = 1
 DEFAULT_QUEUE_TIMEOUT = 30.0  # 秒；待依醫師可接受的等待時間調整
 DEFAULT_REQUEST_TIMEOUT = 60.0  # 秒；單次生成的上限
+# 報告句子要穩定、不發揮。Ollama 的 /v1 在請求沒帶 temperature 時用 1.0，所以一定要送出。
+DEFAULT_TEMPERATURE = 0.0
 
 
 class LLMError(Exception):
-    """Ollama 無法使用、逾時，或輸出不是預期的 JSON 物件。"""
+    """LLM 伺服器無法使用、逾時，或輸出不是預期的 JSON 物件。"""
 
 
 class LLMBusy(LLMError):
@@ -58,8 +66,22 @@ def _require_positive(name: str, value: float) -> float:
     return value
 
 
-class OllamaClient:
-    """同一個行程內應共用一個實例，併發限制才會生效。"""
+def _is_loopback(host: str | None) -> bool:
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class LLMClient:
+    """同一個行程內應共用一個實例，併發限制才會生效。
+
+    base_url 是伺服器根網址（例如 http://127.0.0.1:11434）；結尾若寫了 /v1 會自動去掉。
+    """
 
     def __init__(
         self,
@@ -68,9 +90,13 @@ class OllamaClient:
         max_concurrent: int | None = None,
         queue_timeout: float | None = None,
         request_timeout: float | None = None,
+        temperature: float | None = None,
+        api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self.base_url = (base_url or os.environ.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL).rstrip("/")
+        url = (base_url or os.environ.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL).rstrip("/")
+        # vLLM 等的文件習慣寫 http://host:8000/v1，去掉以免變成 /v1/v1/chat/completions
+        self.base_url = url.removesuffix("/v1")
         self.model = model or os.environ.get("OLLAMA_MODEL")
         if not self.model:
             raise ValueError("未設定 LLM 模型：請設定環境變數 OLLAMA_MODEL")
@@ -96,6 +122,23 @@ class OllamaClient:
             else _env_float("LLM_REQUEST_TIMEOUT", DEFAULT_REQUEST_TIMEOUT),
         )
 
+        self.temperature = (
+            temperature
+            if temperature is not None
+            else _env_float("LLM_TEMPERATURE", DEFAULT_TEMPERATURE)
+        )
+        # not (...) 同時排除 nan
+        if not (0 <= self.temperature <= 2):
+            raise ValueError("LLM_TEMPERATURE 必須介於 0 到 2")
+
+        # vLLM（--api-key）、NIM 等伺服器需要 Bearer token；Ollama 不需要。
+        key = api_key or os.environ.get("LLM_API_KEY")
+        parts = urlsplit(self.base_url)
+        if key and parts.scheme != "https" and not _is_loopback(parts.hostname):
+            # 金鑰（和報告內容）不可明文經過院內網路
+            raise ValueError("設定 LLM_API_KEY 時，非本機的 LLM 伺服器必須使用 https")
+        self._headers = {"Authorization": f"Bearer {key}"} if key else {}
+
         self._transport = transport
         self._slots: asyncio.Semaphore | None = None
         self._slots_loop: asyncio.AbstractEventLoop | None = None
@@ -109,8 +152,10 @@ class OllamaClient:
             self._slots_loop = loop
         return self._slots
 
-    async def generate_json(self, prompt: str) -> dict:
+    async def generate_json(self, prompt: str, schema: dict | None = None) -> dict:
         """送出 prompt，回傳 LLM 輸出的 JSON 物件。
+
+        有 schema 時以 json_schema 限制輸出結構；伺服器支援程度不一，呼叫端仍須自行驗證欄位。
 
         排隊逾時丟 LLMBusy；連線失敗、生成逾時或輸出格式不符丟 LLMError。
         """
@@ -126,14 +171,28 @@ class OllamaClient:
             raise LLMBusy("LLM 忙碌中，排隊逾時")
 
         try:
-            return await self._generate(prompt)
+            return await self._generate(prompt, schema)
         finally:
             slots.release()
 
-    async def _generate(self, prompt: str) -> dict:
+    async def _generate(self, prompt: str, schema: dict | None) -> dict:
         # 所有 LLMError 都在 except 區塊外丟出：httpx 例外帶有 Request（內含 prompt），
         # 若留在 __context__ 中，錯誤回報工具仍可能讀到報告內容。
-        body = {"model": self.model, "prompt": prompt, "format": "json", "stream": False}
+        if schema is None:
+            response_format: dict = {"type": "json_object"}
+        else:
+            response_format = {
+                "type": "json_schema",
+                # 不送 strict：OpenAI 的 strict 模式對 schema 有額外要求，嚴格的伺服器會直接拒收
+                "json_schema": {"name": "output", "schema": schema},
+            }
+        body = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": response_format,
+            "temperature": self.temperature,
+            "stream": False,
+        }
         error: str | None = None
         try:
             # 以 asyncio.timeout 限制整次生成的總時間（httpx 的 timeout 只限制單一階段）
@@ -141,24 +200,31 @@ class OllamaClient:
                 async with httpx.AsyncClient(
                     transport=self._transport, timeout=self.request_timeout
                 ) as client:
-                    resp = await client.post(f"{self.base_url}/api/generate", json=body)
+                    resp = await client.post(
+                        f"{self.base_url}/v1/chat/completions", json=body, headers=self._headers
+                    )
         except (TimeoutError, httpx.TimeoutException):
-            error = "Ollama 生成逾時"
+            error = "LLM 生成逾時"
         except httpx.HTTPError:
-            error = "無法連線 Ollama"
+            error = "無法連線 LLM 伺服器"
         if error:
             raise LLMError(error)
 
         if resp.status_code != 200:
-            raise LLMError(f"Ollama 回應狀態 {resp.status_code}")
+            raise LLMError(f"LLM 伺服器回應狀態 {resp.status_code}")
 
         text = None
+        finish_reason = None
         try:
-            text = resp.json()["response"]
-        except (ValueError, KeyError, TypeError):
+            choice = resp.json()["choices"][0]
+            text = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             pass
+        if finish_reason == "length":
+            raise LLMError("LLM 輸出超過長度上限而被截斷")
         if not isinstance(text, str):
-            raise LLMError("Ollama 回應格式不符")
+            raise LLMError("LLM 伺服器回應格式不符")
 
         result = None
         try:
