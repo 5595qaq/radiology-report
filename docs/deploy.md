@@ -72,7 +72,12 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    首次安裝只安裝、不啟動，完成後可刪除暫存的解壓資料夾。
 4. （選用）建立 `~/radiology-report/env.sh`：
    ```
-   export OLLAMA_URL=http://127.0.0.1:11434
+   export OLLAMA_URL=http://127.0.0.1:11434   # LLM 伺服器根網址，程式呼叫 /v1/chat/completions
+   export OLLAMA_MODEL=<模型名稱>
+   # LLM 伺服器需要金鑰時（例如 vLLM --api-key）；伺服器不在本機時 OLLAMA_URL 必須是 https：
+   # export LLM_API_KEY=...
+   # 生成的隨機程度，預設 0（最穩定）：
+   # export LLM_TEMPERATURE=0
    export PORT=8000
    # 啟用 HTTPS 時：
    # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
