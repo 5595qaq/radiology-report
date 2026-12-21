@@ -17,9 +17,11 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -35,6 +37,9 @@ DEFAULT_MAX_TOKENS = 4096  # 輸出上限；超過時 finish_reason 為 length�
 _RESERVED = {"model", "messages", "response_format", "stream", "temperature", "max_tokens"}
 # 思考模式沒關掉時，部分伺服器把推理過程放在輸出最前面
 _THINK = re.compile(r"\s*<think>.*?</think>\s*", re.DOTALL)
+
+
+_log = logging.getLogger("app.llm")
 
 
 class LLMError(Exception):
@@ -202,7 +207,19 @@ class LLMClient:
         有 schema 時以 json_schema 限制輸出結構；伺服器支援程度不一，呼叫端仍須自行驗證欄位。
 
         排隊逾時丟 LLMBusy；連線失敗、生成逾時或輸出格式不符丟 LLMError。
+        log 只記模型、結果類別與耗時，不記 prompt 與回應（spec「Log」）。
         """
+        start = time.perf_counter()
+        result = "ok"
+        try:
+            return await self._queued(prompt, schema)
+        except BaseException as exc:
+            result = type(exc).__name__
+            raise
+        finally:
+            _log.info("LLM model=%s result=%s %.1fs", self.model, result, time.perf_counter() - start)
+
+    async def _queued(self, prompt: str, schema: dict | None) -> dict:
         slots = self._get_slots()
         busy = False
         try:
