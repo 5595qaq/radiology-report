@@ -131,6 +131,7 @@ rec: biopsy or imaging 3m
 - Mac mini 能否連到 GitHub（決定是否可用線上更新；不能則用 USB 更新包，見 `docs/deploy.md`）
 - 是否允許開發者遠端連線（VPN、遠端桌面）協助更新
 - Mac mini 的晶片是 Apple Silicon 還是 Intel（決定更新包的建置平台）
+- Mac mini 的記憶體大小（決定可用的模型大小：16GB 以 8–9B 為上限，24GB 以上可試 12–14B；見 `docs/tasks.md` #13）
 - Mac mini 能否設定自動登入；不能則服務需改為 LaunchDaemon（需管理員權限）
 - 由誰執行更新（醫師本人或院內 IT）
 
