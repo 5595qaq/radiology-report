@@ -1,4 +1,4 @@
-"""app/llm.py 的併發控制測試：以 httpx.MockTransport 模擬 Ollama，不需要真的 Ollama。"""
+"""app/llm.py 的測試：以 httpx.MockTransport 模擬 OpenAI 相容的 LLM 伺服器，不需要真的 Ollama。"""
 
 import asyncio
 import json
@@ -6,20 +6,41 @@ import json
 import httpx
 import pytest
 
-from app.llm import LLMBusy, LLMError, OllamaClient
+from app.llm import LLMBusy, LLMClient, LLMError
 
 SENTINEL = "SENTINEL_1234"
 
 
+def chat_reply(content, finish_reason: str = "stop") -> httpx.Response:
+    """OpenAI 相容 /v1/chat/completions（stream=false）的回應格式。"""
+    return httpx.Response(
+        200,
+        json={
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": finish_reason,
+                }
+            ],
+        },
+    )
+
+
 def ollama_reply(payload: dict) -> httpx.Response:
-    """Ollama /api/generate（stream=false）的回應格式：JSON 字串放在 response 欄位。"""
-    return httpx.Response(200, json={"response": json.dumps(payload), "done": True})
+    return chat_reply(json.dumps(payload))
 
 
-def make_client(handler, **kwargs) -> OllamaClient:
+def prompt_of(request: httpx.Request) -> str:
+    return json.loads(request.content)["messages"][0]["content"]
+
+
+def make_client(handler, **kwargs) -> LLMClient:
     kwargs.setdefault("base_url", "http://ollama.test")
     kwargs.setdefault("model", "test-model")
-    return OllamaClient(transport=httpx.MockTransport(handler), **kwargs)
+    return LLMClient(transport=httpx.MockTransport(handler), **kwargs)
 
 
 def test_returns_parsed_json_and_sends_expected_request():
@@ -27,6 +48,7 @@ def test_returns_parsed_json_and_sends_expected_request():
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
+        seen["headers"] = request.headers
         seen["body"] = json.loads(request.content)
         return ollama_reply({"sentence": "ok"})
 
@@ -34,11 +56,73 @@ def test_returns_parsed_json_and_sends_expected_request():
     result = asyncio.run(client.generate_json("hello"))
 
     assert result == {"sentence": "ok"}
-    assert seen["url"] == "http://ollama.test/api/generate"
+    assert seen["url"] == "http://ollama.test/v1/chat/completions"
     assert seen["body"]["model"] == "test-model"
-    assert seen["body"]["prompt"] == "hello"
-    assert seen["body"]["format"] == "json"
+    assert seen["body"]["messages"] == [{"role": "user", "content": "hello"}]
+    assert seen["body"]["response_format"] == {"type": "json_object"}
     assert seen["body"]["stream"] is False
+    assert seen["body"]["temperature"] == 0
+    assert "authorization" not in seen["headers"]
+
+
+@pytest.mark.parametrize("url", ["http://ollama.test/v1", "http://ollama.test/v1/"])
+def test_trailing_v1_in_base_url_is_not_duplicated(url):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        return ollama_reply({"ok": True})
+
+    client = make_client(handler, base_url=url)
+    asyncio.run(client.generate_json("p"))
+    assert seen["url"] == "http://ollama.test/v1/chat/completions"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://gb10.test:8000", "http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000"],
+)
+def test_api_key_allowed_over_https_or_loopback(url):
+    LLMClient(base_url=url, model="m", api_key="k")
+
+
+def test_api_key_over_plain_http_to_remote_host_is_rejected():
+    with pytest.raises(ValueError, match="https"):
+        LLMClient(base_url="http://gb10.test:8000", model="m", api_key="k")
+
+
+def test_plain_http_without_api_key_is_allowed():
+    """開發容器以 http://host.docker.internal 呼叫主機上的 Ollama。"""
+    LLMClient(base_url="http://host.docker.internal:11434", model="m")
+
+
+def test_schema_is_sent_as_json_schema_response_format():
+    seen = {}
+    schema = {"type": "object", "properties": {"sentence": {"type": "string"}}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return ollama_reply({"sentence": "ok"})
+
+    client = make_client(handler)
+    asyncio.run(client.generate_json("hello", schema=schema))
+
+    assert seen["body"]["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "output", "schema": schema},
+    }
+
+
+def test_api_key_is_sent_as_bearer_token():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        return ollama_reply({"ok": True})
+
+    client = make_client(handler, base_url="https://ollama.test", api_key="secret-key")
+    asyncio.run(client.generate_json("p"))
+    assert seen["auth"] == "Bearer secret-key"
 
 
 @pytest.mark.parametrize("limit", [1, 2])
@@ -74,7 +158,7 @@ def test_requests_are_served_in_arrival_order():
     order = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        order.append(json.loads(request.content)["prompt"])
+        order.append(prompt_of(request))
         await asyncio.sleep(0)
         return ollama_reply({"ok": True})
 
@@ -190,13 +274,29 @@ def test_connection_error_does_not_keep_request_in_exception_chain():
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(200, json={"response": f"not json {SENTINEL}"}),
-        httpx.Response(200, json={"response": json.dumps([SENTINEL])}),
-        httpx.Response(200, json={"no_response_field": SENTINEL}),
+        chat_reply(f"not json {SENTINEL}"),
+        chat_reply(json.dumps([SENTINEL])),
+        chat_reply('{"sentence": "' + SENTINEL, finish_reason="length"),
+        chat_reply(None),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json={"no_choices_field": SENTINEL}),
+        httpx.Response(200, json={"choices": [{"message": SENTINEL}]}),
         httpx.Response(200, text=f"<html>{SENTINEL}</html>"),
         httpx.Response(500, text=f"error {SENTINEL}"),
+        httpx.Response(401, json={"error": {"message": SENTINEL}}),
     ],
-    ids=["invalid-json", "not-object", "missing-field", "not-ollama", "http-500"],
+    ids=[
+        "invalid-json",
+        "not-object",
+        "truncated",
+        "null-content",
+        "empty-choices",
+        "missing-choices",
+        "message-not-object",
+        "not-json-response",
+        "http-500",
+        "http-401",
+    ],
 )
 def test_errors_do_not_leak_prompt_or_response(response):
     """錯誤訊息與例外鏈不得帶出報告內容（CLAUDE.md 規則 5）。"""
@@ -215,39 +315,63 @@ def test_errors_do_not_leak_prompt_or_response(response):
     assert err.__context__ is None
 
 
+def test_truncated_output_is_reported_as_truncated():
+    client = make_client(lambda r: chat_reply('{"a": "b', finish_reason="length"))
+    with pytest.raises(LLMError, match="截斷"):
+        asyncio.run(client.generate_json("p"))
+
+
 def test_reads_settings_from_environment(monkeypatch):
-    monkeypatch.setenv("OLLAMA_URL", "http://env-host:1234/")
+    monkeypatch.setenv("LLM_API_KEY", "env-key")
+    monkeypatch.setenv("OLLAMA_URL", "https://env-host:1234/")
     monkeypatch.setenv("OLLAMA_MODEL", "env-model")
     monkeypatch.setenv("LLM_MAX_CONCURRENT", "3")
     monkeypatch.setenv("LLM_QUEUE_TIMEOUT", "7.5")
     monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "45")
+    monkeypatch.setenv("LLM_TEMPERATURE", "0.2")
 
-    client = OllamaClient()
+    seen = {}
 
-    assert client.base_url == "http://env-host:1234"
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        return ollama_reply({"ok": True})
+
+    client = LLMClient(transport=httpx.MockTransport(handler))
+    asyncio.run(client.generate_json("p"))
+
+    assert seen["auth"] == "Bearer env-key"
+    assert client.base_url == "https://env-host:1234"
     assert client.model == "env-model"
     assert client.max_concurrent == 3
     assert client.queue_timeout == 7.5
     assert client.request_timeout == 45.0
+    assert client.temperature == 0.2
+
+
+@pytest.mark.parametrize("value", ["-0.1", "2.1", "nan", "abc"])
+def test_invalid_temperature_is_rejected(value, monkeypatch):
+    monkeypatch.setenv("LLM_TEMPERATURE", value)
+    with pytest.raises(ValueError, match="LLM_TEMPERATURE"):
+        LLMClient(model="m")
 
 
 def test_default_url_when_env_missing(monkeypatch):
     monkeypatch.delenv("OLLAMA_URL", raising=False)
-    client = OllamaClient(model="m")
+    client = LLMClient(model="m")
     assert client.base_url == "http://host.docker.internal:11434"
 
 
 def test_missing_model_is_rejected(monkeypatch):
     monkeypatch.delenv("OLLAMA_MODEL", raising=False)
     with pytest.raises(ValueError):
-        OllamaClient()
+        LLMClient()
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "abc"])
 def test_invalid_max_concurrent_is_rejected(value, monkeypatch):
     monkeypatch.setenv("LLM_MAX_CONCURRENT", value)
     with pytest.raises(ValueError, match="LLM_MAX_CONCURRENT"):
-        OllamaClient(model="m")
+        LLMClient(model="m")
 
 
 @pytest.mark.parametrize("name", ["LLM_QUEUE_TIMEOUT", "LLM_REQUEST_TIMEOUT"])
@@ -255,4 +379,4 @@ def test_invalid_max_concurrent_is_rejected(value, monkeypatch):
 def test_invalid_timeout_is_rejected(name, value, monkeypatch):
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
-        OllamaClient(model="m")
+        LLMClient(model="m")
