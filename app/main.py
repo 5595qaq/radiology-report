@@ -1,19 +1,55 @@
 """FastAPI 進入點：API 與 web/ 的單頁網頁。"""
 
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import router as api_router, validation_error_handler
+from app.api import NO_STORE, router as api_router, validation_error_handler
+from app.logs import config_version, configure_logging, describe_exception
 from app.version import __version__
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
-app = FastAPI(title="胸部 CT 報告草稿", version=__version__)
+# LOG_DIR 有設定時寫檔（deploy/run.sh 設為 ~/radiology-report/logs）；開發與測試時不寫檔
+configure_logging(os.environ.get("LOG_DIR"))
+_request_log = logging.getLogger("app.request")
+_error_log = logging.getLogger("app.error")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logging.getLogger("app").info("啟動 version=%s config=%s", __version__, config_version())
+    yield
+
+
+app = FastAPI(title="胸部 CT 報告草稿", version=__version__, lifespan=lifespan)
 app.include_router(api_router)
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """每個請求記一行：方法、路由、狀態碼、耗時。只記路由樣板，不記 query string 或未知的路徑。
+    未預期的例外在這裡接住：只記類型與位置（例外訊息可能含輸入內容），回應固定的錯誤訊息。"""
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        _error_log.error("未預期的錯誤 %s", describe_exception(exc))
+        response = JSONResponse(status_code=500, headers=NO_STORE,
+                                content={"errors": ["伺服器發生錯誤，請稍後再試或通知管理者"]})
+    route = getattr(request.scope.get("route"), "path", None)
+    if route is None:
+        route = "/static" if request.url.path.startswith("/static/") else "(未知路徑)"
+    _request_log.info("%s %s %d %.0fms", request.method, route, response.status_code,
+                      (time.perf_counter() - start) * 1000)
+    return response
 # FastAPI 預設的 422 回應會附上輸入值；改成只寫類別（spec「Log」：不回填報告內容）
 app.add_exception_handler(RequestValidationError, validation_error_handler)
 

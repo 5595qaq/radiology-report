@@ -12,7 +12,8 @@
   update.command      雙擊更新
   rollback.command    雙擊退回上一版
   env.sh              本機設定（自己建立，不會被更新覆蓋）
-  logs/server.log
+  logs/app.log        程式的運作紀錄（每天午夜輪替，預設保留 30 天，可用 `LOG_RETENTION_DAYS` 調整：app.log.2026-12-21 …）
+  logs/server.log     uvicorn 啟動訊息與 stderr（launchd 寫入，不輪替）
   releases/0.1.0/  releases/0.2.0/   每版一個資料夾，最多保留 3 版
 ```
 
@@ -84,6 +85,8 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    #   llama.cpp／vLLM：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'（未實測）
    # 輸出上限（tokens），預設 4096：
    # export LLM_MAX_TOKENS=4096
+   # log 保留天數（1–3650），預設 30；設定有誤時用 30 天並在 app.log 提醒：
+   # export LOG_RETENTION_DAYS=30
    export PORT=8000
    # 啟用 HTTPS 時：
    # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
@@ -118,7 +121,8 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 ## 疑難排解
 
 - 服務狀態：`launchctl print gui/$(id -u)/local.radiology-report`
-- 伺服器訊息：`~/radiology-report/logs/server.log`（只記錄運作狀況，不含報告內容）
+- 運作紀錄：`~/radiology-report/logs/app.log`（請求路由、狀態碼、耗時、錯誤類型與位置、LLM 結果與耗時、檢查統計；不含報告內容，見 `docs/spec.md`「Log」）。改位置可在 `env.sh` 設 `LOG_DIR`
+- 伺服器訊息：`~/radiology-report/logs/server.log`（uvicorn 啟動與意外的 stderr）
 - 手動重啟：`launchctl kickstart -k gui/$(id -u)/local.radiology-report`
 - 「另一個視窗正在更新」但其實沒有：刪除 `~/radiology-report/.update.lock`
 - 「更新包與這台電腦不符」：Mac mini 的 CPU（Apple Silicon／Intel）或 Python 版本與更新包不同，請開發者產生對應的更新包。

@@ -130,6 +130,8 @@ def lung_form_revise(request: ReviseRequest) -> dict:
 @router.post("/report")
 def report(data: ReportInput) -> dict:
     result = render(data)
+    logger.info("report format=%s ok=%s errors=%d warnings=%d",
+                data.format, result.text is not None, len(result.errors), len(result.warnings))
     return {
         "text": result.text,
         "errors": list(result.errors),
@@ -142,7 +144,10 @@ def report(data: ReportInput) -> dict:
 @router.post("/report/check")
 def report_check(request: ParseRequest) -> dict:
     """F6 一致性、F7 拼字與日期、F8 字數：只提醒，不改寫。"""
-    return {"issues": [asdict(i) for i in check_report(request.text)]}
+    issues = check_report(request.text)
+    counts = {k: sum(i.kind == k for i in issues) for k in ("consistency", "form", "spelling", "date", "length")}
+    logger.info("report_check %s", " ".join(f"{k}={v}" for k, v in counts.items()))
+    return {"issues": [asdict(i) for i in issues]}
 
 
 @router.post("/keywords/parse")
@@ -179,6 +184,12 @@ async def sentences(request: ParseRequest,
         return {"errors": list(parsed.errors), "paragraphs": [], "impression": [], "recommendation": None,
                 "warnings": []}
     result = await write_sentences(parsed, llm)
+    sources = [p.source for p in result.paragraphs]
+    flagged = sum(bool(s.issues) for p in result.paragraphs for s in p.sentences)
+    flagged += sum(bool(i.issues) for i in result.impression)
+    logger.info("sentences format=%s phrase=%d llm=%d keywords=%d flagged=%d warnings=%d",
+                parsed.format, sources.count("phrase"), sources.count("llm"), sources.count("keywords"),
+                flagged, len(result.warnings))
     return {
         "errors": [],
         "paragraphs": [
