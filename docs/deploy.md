@@ -78,8 +78,10 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    # export LLM_API_KEY=...
    # 生成的隨機程度，預設 0（最穩定）：
    # export LLM_TEMPERATURE=0
-   # 關閉思考模式等伺服器專屬欄位（JSON 物件，原樣加進請求；欄位依伺服器而定，在 Mac mini 上實測後記錄）：
-   # llama.cpp／vLLM 例：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'
+   # 關閉思考模式（Qwen3 等模型需要）。JSON 物件，原樣加進請求；欄位依伺服器而定：
+   #   Ollama（0.40.25 實測）：reasoning_effort 設 none 才有效；think、chat_template_kwargs 在 /v1 沒有作用
+   export LLM_EXTRA_BODY='{"reasoning_effort": "none"}'
+   #   llama.cpp／vLLM：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'（未實測）
    # 輸出上限（tokens），預設 4096：
    # export LLM_MAX_TOKENS=4096
    export PORT=8000
