@@ -89,6 +89,13 @@ def test_prompt_contains_only_findings_without_phrase():
     assert "55.4 mm" in prompt                            # 附醫師原文範例
 
 
+def test_prompt_rules_for_side_letters_and_one_impression_item():
+    """本機實測（qwen3:8b）時 LLM 照抄 L clavicle、把一個發現拆成兩條 Impression；prompt 要明確要求。"""
+    prompt = build_prompt(build_units(parsed(LLL)), None)
+    assert 'R, Rt as "right"' in prompt and 'L, Lt as "left"' in prompt
+    assert "exactly one Impression item for each finding id" in prompt
+
+
 def test_no_llm_call_when_everything_has_a_phrase():
     llm = FakeLLM(error=AssertionError("不應呼叫 LLM"))
     result = run("格式: C\nCMP: 2023/12/18\nRUL: GGO 4 mm, stable\n", llm)

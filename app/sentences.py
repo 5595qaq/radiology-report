@@ -134,11 +134,12 @@ Rules:
 1. Use only what the keywords say. Never add a location, side, lobe, segment, size, number, date, comparison (such as stable, new, increased or decreased), diagnosis or finding that is not in the keywords. Do not write normal findings.
 2. Copy every number and unit exactly as written in the keywords (for example 16.3mm becomes 16.3 mm). Do not convert units or round numbers.
 3. "prev" followed by a size is the size on the prior study.
-4. Every keyword item must appear in at least one sentence. In "sources", list the ids of the keyword items each sentence is based on.
-5. Write the findings of each id separately, in short sentences, in the style of the examples.
-6. Write the Impression as a list in the same order as the findings. Every finding id must be covered by at least one Impression item; each item lists its sources.
-7. Mention the comparison date only when a keyword describes a comparison with the prior study.
-8. Reply with JSON only, in the same form as the example outputs."""
+4. Write the single-letter side abbreviations R, Rt as "right" and L, Lt as "left" (for example L clavicle becomes left clavicle).
+5. Every keyword item must appear in at least one sentence. In "sources", list the ids of the keyword items each sentence is based on.
+6. Write the findings of each id separately, in short sentences, in the style of the examples.
+7. Write exactly one Impression item for each finding id, in the same order as the findings. Do not split one finding into several items. Each item lists its sources.
+8. Mention the comparison date only when a keyword describes a comparison with the prior study.
+9. Reply with JSON only, in the same form as the example outputs."""
 
 _SENTENCE_SCHEMA = {
     "type": "object",
