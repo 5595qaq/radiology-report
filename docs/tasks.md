@@ -42,6 +42,7 @@
    >   3. 速度：單一請求的時間（含第一次載入模型），以及同時 3、5 個請求時每個請求的等待時間；
    > - 推論伺服器：在 Mac mini 上用同一個模型比較 Ollama 與 llama.cpp `llama-server`，同時 1、3、5 個請求的等待時間。`LLMClient` 預設 `LLM_MAX_CONCURRENT=1` 會在程式內排隊，測同時請求時要把它設成與伺服器同時處理數相同（`OLLAMA_NUM_PARALLEL`、`llama-server --parallel`，例如都設 4），否則兩者測出來一樣；同時記錄記憶體用量（每多一個同時請求就多一份 KV cache）。
    > - 只用 `data/samples/` 的去識別化資料，不可用真實病人資料。不做醫師盲評：醫師在最後審閱時把關，有問題會回報。
+   > - report_03、06、09 的句子是 prompt 的範例（`app/prompts/sentence_examples.yaml`），統計時排除或另外列出。
    > - 結果整理成表（只放統計數字，不放輸出原文），寫入 `docs/decisions.md` 選定的那一列。若正式環境改用 Ollama 以外的伺服器，`CLAUDE.md` 與 docs/spec.md「部署架構」要由人修改。
 
 ## 共通（專案骨架完成後即可做）

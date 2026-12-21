@@ -1,4 +1,5 @@
-"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期；自由文字報告（F1 格式與正常段落、關鍵字解析）。
+"""前端用的 API：勾選表選項、產生、解析原勾選表、修訂分期；自由文字報告（F1 格式與正常段落、關鍵字解析、
+異常句與 Impression）。
 
 不保存輸入與輸出，也不寫入 log（spec「資料儲存」「Log」）。
 錯誤回應只寫類別，不回填輸入內容：FastAPI 預設的 422 會附上輸入值，這裡改寫。
@@ -6,6 +7,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 from dataclasses import asdict
 
@@ -17,8 +20,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.checks import MAX_CHARS, char_count
 from app.formats import ReportInput, render
 from app.keywords import parse_keywords
+from app.llm import LLMClient, MisconfiguredClient
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
 from app.revision import parse_form, revise
+from app.sentences import write_sentences
+
+logger = logging.getLogger(__name__)
 
 MAX_PASTE = 100_000  # 貼上內容上限（一份報告上限 4000 字，留足餘裕）
 NO_STORE = {"Cache-Control": "no-store"}  # 草稿含病人資料，不讓瀏覽器或中間設備快取
@@ -134,6 +141,48 @@ def report(data: ReportInput) -> dict:
 @router.post("/keywords/parse")
 def keywords_parse(request: ParseRequest) -> dict:
     return asdict(parse_keywords(request.text))
+
+
+# 整個行程共用一個 LLMClient，同時生成數的限制才有效（app/llm.py）
+_llm: LLMClient | MisconfiguredClient | None = None
+
+
+async def get_llm() -> LLMClient | MisconfiguredClient | None:
+    """沒設定 OLLAMA_MODEL 回傳 None（LLM 未設定）；其他設定有誤時記 log 並回傳 MisconfiguredClient。
+    兩種情況異常句都改放關鍵字原文，規則部分照常。async：在 event loop 上執行，不會同時建立兩個實例。"""
+    global _llm
+    if _llm is None:
+        if not os.environ.get("OLLAMA_MODEL"):
+            return None
+        try:
+            _llm = LLMClient()
+        except ValueError as exc:
+            # 訊息只寫環境變數名稱與規則，不含設定值
+            logger.error("LLM 設定有誤：%s", exc)
+            _llm = MisconfiguredClient()
+    return _llm
+
+
+@router.post("/sentences")
+async def sentences(request: ParseRequest,
+                    llm: LLMClient | MisconfiguredClient | None = Depends(get_llm)) -> dict:
+    """關鍵字 → 常見句型＋LLM 寫的異常段落與 Impression，每句附逐句比對的標示（只提醒、不擋）。"""
+    parsed = parse_keywords(request.text)
+    if parsed.errors:
+        return {"errors": list(parsed.errors), "paragraphs": [], "impression": [], "recommendation": None,
+                "warnings": []}
+    result = await write_sentences(parsed, llm)
+    return {
+        "errors": [],
+        "paragraphs": [
+            {"kind": p.kind, "index": p.index, "title": p.title, "source": p.source,
+             "sentences": [{"text": s.text, "issues": list(s.issues)} for s in p.sentences]}
+            for p in result.paragraphs
+        ],
+        "impression": [{"text": i.text, "source": i.source, "issues": list(i.issues)} for i in result.impression],
+        "recommendation": result.recommendation,
+        "warnings": list(result.warnings),
+    }
 
 
 # ---------- 輸入驗證錯誤：不回填輸入內容 ----------

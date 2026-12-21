@@ -1,0 +1,429 @@
+"""#11 F2／F3 接 LLM：常見句型涵蓋不了的異常交給 LLM 寫成句子與 Impression，輸出後逐句比對關鍵字（規則 2）。
+
+以假的 LLM 測試，不需要 Ollama。比對只會「標示」給醫師，不會擋下或改寫句子。
+"""
+
+import asyncio
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import get_llm
+from app.keywords import parse_keywords
+from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
+from app.main import app
+from app.sentences import EXAMPLES, MAX_LLM_UNITS, build_prompt, build_units, check_examples, write_sentences
+
+SENTINEL = "SENTINEL_1234"
+
+LLL = "格式: A\nCMP: 2023/12/18\nLLL: part solid nodule 16.3mm, prev 35mm, response\n"
+GOOD = ("A part solid nodule measuring 16.3 mm is noted in the left lower lobe, "
+        "decreased from 35 mm, consistent with treatment response.")
+GOOD_IMP = "Part solid nodule in the left lower lobe, 16.3 mm, decreased from 35 mm, consistent with response."
+
+
+class FakeLLM:
+    def __init__(self, reply=None, error: Exception | None = None):
+        self.reply = reply
+        self.error = error
+        self.prompts: list[str] = []
+        self.schemas: list = []
+
+    async def generate_json(self, prompt: str, schema=None) -> dict:
+        self.prompts.append(prompt)
+        self.schemas.append(schema)
+        if self.error:
+            raise self.error
+        return self.reply
+
+
+def parsed(text: str):
+    p = parse_keywords(text)
+    assert p.errors == (), p.errors
+    return p
+
+
+def run(text: str, llm):
+    return asyncio.run(write_sentences(parsed(text), llm))
+
+
+def reply(findings: dict[str, list], impression: list) -> dict:
+    """findings：id → [(句子, [來源...])]；impression：[(句子, [來源...])]。"""
+    return {
+        "findings": [
+            {"id": fid, "sentences": [{"text": t, "sources": s} for t, s in sents]}
+            for fid, sents in findings.items()
+        ],
+        "impression": [{"text": t, "sources": s} for t, s in impression],
+    }
+
+
+def one(sentence: str, text: str = LLL, sources=("F1.1", "F1.2", "F1.3")):
+    """LLL 段落只有一句、Impression 照常；回傳該句的 issues。"""
+    llm = FakeLLM(reply({"F1": [(sentence, list(sources))]}, [(GOOD_IMP, ["F1.1"])]))
+    result = run(text, llm)
+    (para,) = result.paragraphs
+    (s,) = para.sentences
+    return s.issues
+
+
+# ---------- 交給 LLM 的內容 ----------
+
+def test_prompt_contains_only_findings_without_phrase():
+    text = ("格式: A\nCMP: 2023/12/18\n"
+            "RUL: post-op thickening + stitches, stable\n"
+            "LLL: part solid nodule 16.3mm, prev 35mm, response\n"
+            "other: internal fixation plate, L clavicle\n")
+    p = parsed(text)
+    units = build_units(p)
+    assert [u.id for u in units] == ["F2", "O1"]          # RUL 由句型產生，不交給 LLM
+    assert [i.id for i in units[0].items] == ["F2.1", "F2.2", "F2.3"]
+    prompt = build_prompt(units, p.cmp_date)
+    task = prompt.split("Now write")[-1]
+    assert "part solid nodule 16.3mm" in task
+    assert "internal fixation plate, L clavicle" in task
+    assert "left lower lobe" in task
+    assert "2023/12/18" in task
+    assert "stitches" not in task
+    assert "55.4 mm" in prompt                            # 附醫師原文範例
+
+
+def test_no_llm_call_when_everything_has_a_phrase():
+    llm = FakeLLM(error=AssertionError("不應呼叫 LLM"))
+    result = run("格式: C\nCMP: 2023/12/18\nRUL: GGO 4 mm, stable\n", llm)
+    assert llm.prompts == []
+    (para,) = result.paragraphs
+    assert para.source == "phrase"
+    assert para.title == "Right Upper Lobe"
+    assert [i.source for i in result.impression] == ["phrase"]
+    assert result.warnings == ()
+
+
+def test_schema_is_sent():
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]}, [(GOOD_IMP, ["F1.1"])]))
+    run(LLL, llm)
+    (schema,) = llm.schemas
+    assert schema["type"] == "object"
+    assert set(schema["required"]) == {"findings", "impression"}
+
+
+# ---------- 成功時的組合與順序 ----------
+
+def test_llm_sentences_without_issues():
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]}, [(GOOD_IMP, ["F1.1", "F1.2", "F1.3"])]))
+    result = run(LLL, llm)
+    (para,) = result.paragraphs
+    assert (para.kind, para.index, para.title, para.source) == ("lobe", 0, "Left Lower Lobe", "llm")
+    assert [s.text for s in para.sentences] == [GOOD]
+    assert para.sentences[0].issues == ()
+    (imp,) = result.impression
+    assert (imp.text, imp.source, imp.issues) == (GOOD_IMP, "llm", ())
+    assert result.warnings == ()
+
+
+def test_paragraphs_and_impression_follow_input_order():
+    """句型與 LLM 的段落依醫師輸入的順序排列；肺葉在前、other 在後。"""
+    text = ("格式: A\nCMP: 2023/12/18\n"
+            "other: atherosclerotic plaques, coronary arteries\n"
+            "LLL: part solid nodule 16.3mm, prev 35mm, response\n"
+            "RUL: post-op thickening + stitches, stable\n")
+    llm = FakeLLM(reply(
+        {"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])],
+         "O1": [("Atherosclerotic plaques are present in the coronary arteries.", ["O1.1"])]},
+        [("Atherosclerotic plaques in the coronary arteries.", ["O1.1"]), (GOOD_IMP, ["F1.1"])],
+    ))
+    result = run(text, llm)
+    assert [(p.kind, p.index, p.source) for p in result.paragraphs] == [
+        ("lobe", 0, "llm"), ("lobe", 1, "phrase"), ("other", 0, "llm")]
+    assert result.paragraphs[2].title is None
+    assert [i.source for i in result.impression] == ["llm", "phrase", "llm"]
+    assert result.impression[0].text == GOOD_IMP
+    assert result.warnings == ()
+
+
+def test_multi_lobe_title():
+    text = "格式: E\nRML/RLL: linear infiltration\n"
+    llm = FakeLLM(reply(
+        {"F1": [("Linear infiltration is noted in the right middle lobe and right lower lobe.", ["F1.1"])]},
+        [("Linear infiltration in the right middle lobe and right lower lobe.", ["F1.1"])],
+    ))
+    result = run(text, llm)
+    assert result.paragraphs[0].title == "Right Middle Lobe, Right Lower Lobe"
+    assert result.paragraphs[0].sentences[0].issues == ()
+
+
+def test_d_followup_phrase_is_last_in_impression():
+    text = "格式: D\nRML: dense nodule 3.5mm\nrec: follow up 12m\n"
+    llm = FakeLLM(reply(
+        {"F1": [("A dense nodule measuring 3.5 mm is noted in the right middle lobe.", ["F1.1"])]},
+        [("Dense nodule in the right middle lobe, 3.5 mm.", ["F1.1"])],
+    ))
+    result = run(text, llm)
+    assert [i.source for i in result.impression] == ["llm", "phrase"]
+    assert result.impression[-1].text.startswith("follow-up in")
+
+
+def test_newlines_in_llm_text_are_collapsed():
+    llm = FakeLLM(reply({"F1": [("A part solid nodule\r\nmeasuring 16.3 mm  is noted.", ["F1.1"])]},
+                        [(GOOD_IMP, ["F1.1"])]))
+    result = run(LLL, llm)
+    assert result.paragraphs[0].sentences[0].text == "A part solid nodule measuring 16.3 mm is noted."
+
+
+# ---------- 逐句比對（規則 2）：只標示，不擋、不改 ----------
+
+@pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        ("A part solid nodule measuring 18 mm is noted in the left lower lobe.", "大小"),
+        ("A part solid nodule measuring 1.63 cm is noted in the left lower lobe.", "大小"),
+        ("A part solid nodule measuring 16.3 cm is noted in the left lower lobe.", "大小"),
+        ("A part solid nodule measuring 16.3 mm is noted, compared with 2024/01/05.", "日期"),
+        ("A part solid nodule measuring 16.3 mm is noted, compared with March 3, 2024.", "日期"),
+        ("A part solid nodule measuring 16.3 mm is noted in the right lower lobe.", "肺葉"),
+        ("A part solid nodule measuring 16.3 mm is noted in the apical segment of the left lower lobe.", "部位"),
+        ("A part solid nodule measuring 16.3 mm is noted with a small pleural effusion.", "發現"),
+        ("A part solid nodule measuring 16.3 mm is noted, suspicious for malignancy.", "發現"),
+        ("A part solid nodule measuring 16.3 mm is noted, stable compared with the prior study.", "發現"),
+        ("Two part solid nodules measuring 16.3 mm are noted in the left lower lobe.", "數字"),
+        ("Part solid nodules measuring 16.3 mm are noted in both lungs.", "左右側"),
+    ],
+)
+def test_added_content_is_flagged(sentence, expected):
+    issues = one(sentence)
+    assert any(expected in i for i in issues), issues
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        GOOD,
+        "A part solid nodule measuring 16.30 mm is noted in the LLL.",
+        "A part solid nodule measuring 16.3 mm is noted, compared with the study from 2023/12/18.",
+        "A part solid nodule measuring 16.3 mm is noted, compared with December 18, 2023.",
+        "The part solid nodule in the left lower lobe (LLL) now measures 16.3 mm, previously 35 mm.",
+    ],
+)
+def test_faithful_sentences_are_not_flagged(sentence):
+    assert one(sentence) == ()
+
+
+def test_size_written_without_space_before_number_in_keyword():
+    """關鍵字解析把 prev35mm 當成大小，比對也要一致，否則正確的句子會被誤標。"""
+    text = "格式: A\nLLL: part solid nodule 16.3mm (prev35mm)\n"
+    sentence = "A part solid nodule measuring 16.3 mm is noted in the left lower lobe, previously 35 mm."
+    assert one(sentence, text, sources=["F1.1"]) == ()
+
+
+def test_ggo_synonym_and_new_are_allowed():
+    text = "格式: C\nRUL: GGO 8.3mm, new\n"
+    llm = FakeLLM(reply(
+        {"F1": [("A new ground-glass opacity measuring 8.3 mm is noted in the right upper lobe.", ["F1.1", "F1.2"])]},
+        [("New ground-glass opacity (GGO) in the right upper lobe, 8.3 mm.", ["F1.1", "F1.2"])],
+    ))
+    result = run(text, llm)
+    assert result.paragraphs[0].sentences[0].issues == ()
+    assert result.impression[0].issues == ()
+
+
+@pytest.mark.parametrize(
+    "sentence, flagged",
+    [("An internal fixation plate is noted over the left clavicle.", False),
+     ("An internal fixation plate is noted over the right clavicle.", True)],
+)
+def test_side_from_single_letter_keyword(sentence, flagged):
+    text = "格式: E\nother: internal fixation plate, L clavicle\n"
+    llm = FakeLLM(reply({"O1": [(sentence, ["O1.1"])]}, [(sentence, ["O1.1"])]))
+    issues = run(text, llm).paragraphs[0].sentences[0].issues
+    assert any("左右側" in i for i in issues) is flagged
+
+
+def test_impression_is_checked_against_cited_findings():
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]},
+                        [("Part solid nodule in the left lower lobe, 22 mm.", ["F1.1"])]))
+    (imp,) = run(LLL, llm).impression
+    assert any("大小" in i for i in imp.issues)
+
+
+@pytest.mark.parametrize("sources", [[], ["F9.1"], ["O1.1"], "F1.1", [1]])
+def test_sentence_without_valid_source_is_flagged(sources):
+    llm = FakeLLM(reply({"F1": [(GOOD, sources)]}, [(GOOD_IMP, ["F1.1"])]))
+    issues = run(LLL, llm).paragraphs[0].sentences[0].issues
+    assert any("對應的關鍵字" in i for i in issues)
+
+
+def test_keyword_item_not_written_is_warned():
+    llm = FakeLLM(reply({"F1": [("A part solid nodule measuring 16.3 mm is noted.", ["F1.1"])]},
+                        [(GOOD_IMP, ["F1.1"])]))
+    result = run(LLL, llm)
+    assert any("第 1 段" in w and "沒有寫進句子" in w for w in result.warnings)
+
+
+def test_finding_missing_from_impression_gets_keyword_item():
+    """F3：每個異常都要出現在 Impression；LLM 漏掉時放關鍵字原文並提醒。"""
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]}, []))
+    result = run(LLL, llm)
+    (imp,) = result.impression
+    assert imp.source == "keywords"
+    assert imp.text == "LLL: part solid nodule 16.3mm, prev 35mm, response"   # 保留肺葉
+    assert any("Impression" in w for w in result.warnings)
+
+
+# ---------- LLM 無法使用或輸出不對：改放關鍵字原文，規則部分照常 ----------
+
+def _assert_keyword_fallback(result):
+    (para,) = result.paragraphs
+    assert para.source == "keywords"
+    assert [s.text for s in para.sentences] == ["part solid nodule 16.3mm, prev 35mm, response"]
+    (imp,) = result.impression
+    assert imp.source == "keywords"
+
+
+@pytest.mark.parametrize(
+    "llm, message",
+    [
+        (FakeLLM(error=LLMBusy("x")), "忙碌"),
+        (FakeLLM(error=LLMError("x")), "LLM"),
+        (FakeLLM(error=LLMTruncated("x")), "截斷"),
+        (FakeLLM(error=LLMConfigError("x")), "設定有誤"),
+        (None, "未設定"),
+    ],
+    ids=["busy", "error", "truncated", "misconfigured", "not-configured"],
+)
+def test_llm_unavailable_falls_back_to_keywords(llm, message):
+    result = run(LLL, llm)
+    _assert_keyword_fallback(result)
+    assert any(message in w for w in result.warnings)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"findings": "x", "impression": []},
+        {"findings": [{"id": "F1", "sentences": "x"}], "impression": []},
+        {"findings": [{"id": "F1", "sentences": [{"text": 5, "sources": ["F1.1"]}]}], "impression": []},
+        {"findings": [{"id": "F1", "sentences": [None]}], "impression": [None, {"text": None}]},
+        {"findings": [{"id": "F1", "sentences": []}], "impression": []},
+        {"findings": [{"id": ["F1"], "sentences": []}, {"id": {"a": 1}}], "impression": [{"text": None, "sources": [["F1.1"]]}]},
+        {},
+    ],
+    ids=["findings-not-list", "sentences-not-list", "text-not-str", "null-items", "empty", "unhashable-id", "no-keys"],
+)
+def test_malformed_output_falls_back_without_crash(bad):
+    result = run(LLL, FakeLLM(bad))
+    _assert_keyword_fallback(result)
+    assert any("第 1 段" in w for w in result.warnings)
+
+
+def test_unknown_finding_id_is_ignored():
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])], "F7": [("Extra.", ["F7.1"])]},
+                        [(GOOD_IMP, ["F1.1"])]))
+    result = run(LLL, llm)
+    assert len(result.paragraphs) == 1
+
+
+def test_too_many_findings_skip_llm():
+    text = "格式: E\n" + "".join(f"other: finding {i}\n" for i in range(MAX_LLM_UNITS + 1))
+    llm = FakeLLM(error=AssertionError("不應呼叫 LLM"))
+    result = run(text, llm)
+    assert llm.prompts == []
+    assert all(p.source == "keywords" for p in result.paragraphs)
+    assert any("太多" in w for w in result.warnings)
+
+
+def test_messages_do_not_contain_report_content():
+    """提醒與標示只寫位置與類別，不回填關鍵字或 LLM 輸出（spec「Log」）。"""
+    text = f"格式: A\nCMP: 2023/12/18\nLLL: {SENTINEL} nodule 16.3mm\n"
+    bad = f"{SENTINEL} nodule measuring 99 mm in the right lower lobe with effusion on 2020/01/01."
+    llm = FakeLLM(reply({"F1": [(bad, ["F9.9"])]}, [(bad, [])]))
+    result = run(text, llm)
+    messages = list(result.warnings)
+    messages += [i for p in result.paragraphs for s in p.sentences for i in s.issues]
+    messages += [i for imp in result.impression for i in imp.issues]
+    assert messages
+    assert all(SENTINEL not in m and "99" not in m and "2020" not in m for m in messages)
+
+
+# ---------- rec：句型沒用到時保留原文給組合報告 ----------
+
+def test_rec_not_used_by_phrase_is_returned():
+    text = LLL + "rec: biopsy or imaging 3m\n"
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]}, [(GOOD_IMP, ["F1.1"])]))
+    result = run(text, llm)
+    assert result.recommendation == "biopsy or imaging 3m"
+    assert "biopsy" not in llm.prompts[0].split("Now write")[-1]   # rec 不交給 LLM
+
+
+def test_rec_used_by_d_phrase_is_not_returned():
+    text = "格式: D\nRML: dense nodule 3.5mm\nrec: follow up 12m\n"
+    llm = FakeLLM(reply({"F1": [("A dense nodule measuring 3.5 mm is noted in the right middle lobe.", ["F1.1"])]},
+                        [("Dense nodule in the right middle lobe, 3.5 mm.", ["F1.1"])]))
+    assert run(text, llm).recommendation is None
+
+
+# ---------- 範例 ----------
+
+def test_examples_pass_the_checker():
+    """prompt 內的醫師原文範例本身不可被比對程式標示，否則等於教 LLM 多寫。"""
+    assert EXAMPLES
+    assert check_examples() == []
+
+
+def test_examples_are_valid_json_in_prompt():
+    prompt = build_prompt(build_units(parsed(LLL)), "2023/12/18")
+    for line in prompt.splitlines():
+        if line.startswith(("Input: ", "Output: ")):
+            json.loads(line.split(": ", 1)[1])
+
+
+# ---------- API ----------
+
+@pytest.fixture
+def api():
+    holder = {}
+    app.dependency_overrides[get_llm] = lambda: holder["llm"]
+    yield TestClient(app), holder
+    app.dependency_overrides.clear()
+
+
+def test_api_returns_paragraphs_and_impression(api):
+    client, holder = api
+    holder["llm"] = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]}, [(GOOD_IMP, ["F1.1"])]))
+    r = client.post("/api/sentences", json={"text": LLL})
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert body["errors"] == []
+    assert body["paragraphs"][0]["title"] == "Left Lower Lobe"
+    assert body["paragraphs"][0]["sentences"][0] == {"text": GOOD, "issues": []}
+    assert body["impression"][0]["text"] == GOOD_IMP
+    assert body["recommendation"] is None
+
+
+def test_get_llm_without_model_is_not_configured(monkeypatch):
+    import app.api as api_module
+    monkeypatch.setattr(api_module, "_llm", None)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    assert asyncio.run(api_module.get_llm()) is None
+
+
+def test_get_llm_with_invalid_setting_reports_misconfigured(monkeypatch, caplog):
+    import app.api as api_module
+    monkeypatch.setattr(api_module, "_llm", None)
+    monkeypatch.setenv("OLLAMA_MODEL", "m")
+    monkeypatch.setenv("LLM_EXTRA_BODY", f"{{{SENTINEL}")
+    llm = asyncio.run(api_module.get_llm())
+    assert llm is not None
+    result = run(LLL, llm)
+    assert any("設定有誤" in w for w in result.warnings)
+    assert "LLM_EXTRA_BODY" in caplog.text          # 管理者從 log 看得到哪個設定有誤
+    assert SENTINEL not in caplog.text              # 但不印設定值
+
+
+def test_api_keyword_errors_skip_llm(api):
+    client, holder = api
+    holder["llm"] = FakeLLM(error=AssertionError("不應呼叫 LLM"))
+    body = client.post("/api/sentences", json={"text": "格式: Z\nXYZ: 1\n"}).json()
+    assert body["errors"]
+    assert body["paragraphs"] == [] and body["impression"] == []

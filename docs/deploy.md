@@ -78,6 +78,10 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    # export LLM_API_KEY=...
    # 生成的隨機程度，預設 0（最穩定）：
    # export LLM_TEMPERATURE=0
+   # 關閉思考模式等伺服器專屬欄位（JSON 物件，原樣加進請求；欄位依伺服器而定，在 Mac mini 上實測後記錄）：
+   # llama.cpp／vLLM 例：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'
+   # 輸出上限（tokens），預設 4096：
+   # export LLM_MAX_TOKENS=4096
    export PORT=8000
    # 啟用 HTTPS 時：
    # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem

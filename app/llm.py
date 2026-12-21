@@ -15,10 +15,11 @@ Semaphore 只在單一行程內有效，因此 uvicorn 必須只開一個 worker
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import math
-import ipaddress
 import os
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,6 +30,11 @@ DEFAULT_QUEUE_TIMEOUT = 30.0  # 秒；待依醫師可接受的等待時間調整
 DEFAULT_REQUEST_TIMEOUT = 60.0  # 秒；單次生成的上限
 # 報告句子要穩定、不發揮。Ollama 的 /v1 在請求沒帶 temperature 時用 1.0，所以一定要送出。
 DEFAULT_TEMPERATURE = 0.0
+DEFAULT_MAX_TOKENS = 4096  # 輸出上限；超過時 finish_reason 為 length，回報截斷（20 段約需 2–3k tokens）
+# 程式控制的欄位，不可由 LLM_EXTRA_BODY 蓋掉
+_RESERVED = {"model", "messages", "response_format", "stream", "temperature", "max_tokens"}
+# 思考模式沒關掉時，部分伺服器把推理過程放在輸出最前面
+_THINK = re.compile(r"\s*<think>.*?</think>\s*", re.DOTALL)
 
 
 class LLMError(Exception):
@@ -37,6 +43,21 @@ class LLMError(Exception):
 
 class LLMBusy(LLMError):
     """排隊等待超過 queue_timeout，沒有輪到生成。"""
+
+
+class LLMTruncated(LLMError):
+    """輸出超過 max_tokens 被截斷。"""
+
+
+class LLMConfigError(LLMError):
+    """環境變數設定有誤，無法建立 LLMClient。"""
+
+
+class MisconfiguredClient:
+    """設定有誤時代替 LLMClient：每次呼叫都回報 LLMConfigError，讓草稿改放關鍵字原文並提醒。"""
+
+    async def generate_json(self, prompt: str, schema: dict | None = None) -> dict:
+        raise LLMConfigError("LLM 設定有誤")
 
 
 def _env_float(name: str, default: float) -> float:
@@ -57,6 +78,24 @@ def _env_int(name: str, default: int) -> int:
         return int(value)
     except ValueError:
         raise ValueError(f"環境變數 {name} 必須是整數") from None
+
+
+def _extra_body() -> dict:
+    """LLM_EXTRA_BODY：JSON 物件，原樣加進請求（例如關閉思考模式，各伺服器欄位不同）。
+    錯誤訊息不回填設定值。"""
+    raw = os.environ.get("LLM_EXTRA_BODY")
+    if not raw:
+        return {}
+    value = None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        pass
+    if not isinstance(value, dict):
+        raise ValueError("環境變數 LLM_EXTRA_BODY 必須是 JSON 物件")
+    if _RESERVED & value.keys():
+        raise ValueError("環境變數 LLM_EXTRA_BODY 不可設定 model、messages、response_format、stream、temperature、max_tokens")
+    return value
 
 
 def _require_positive(name: str, value: float) -> float:
@@ -131,6 +170,11 @@ class LLMClient:
         if not (0 <= self.temperature <= 2):
             raise ValueError("LLM_TEMPERATURE 必須介於 0 到 2")
 
+        self.max_tokens = _env_int("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS)
+        if self.max_tokens < 1:
+            raise ValueError("LLM_MAX_TOKENS 必須至少為 1")
+        self.extra_body = _extra_body()
+
         # vLLM（--api-key）、NIM 等伺服器需要 Bearer token；Ollama 不需要。
         key = api_key or os.environ.get("LLM_API_KEY")
         parts = urlsplit(self.base_url)
@@ -187,10 +231,12 @@ class LLMClient:
                 "json_schema": {"name": "output", "schema": schema},
             }
         body = {
+            **self.extra_body,
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             "response_format": response_format,
             "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
             "stream": False,
         }
         error: str | None = None
@@ -222,11 +268,13 @@ class LLMClient:
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             pass
         if finish_reason == "length":
-            raise LLMError("LLM 輸出超過長度上限而被截斷")
+            raise LLMTruncated("LLM 輸出超過長度上限而被截斷")
         if not isinstance(text, str):
             raise LLMError("LLM 伺服器回應格式不符")
 
         result = None
+        if text.lstrip().startswith("<think>"):
+            text = _THINK.sub("", text, count=1)
         try:
             result = json.loads(text)
         except ValueError:
