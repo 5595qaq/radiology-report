@@ -51,6 +51,7 @@
    > 依 docs/spec.md「Log」一節設定 log：只記運作狀況、存本機、輪替保留 30 天。寫測試：送出含 `SENTINEL_1234` 的輸入（含正常與觸發錯誤的情況），確認 log 中找不到該字串。
 
 15. **安裝與更新**（`docs/deploy.md`）：離線更新包、`update.command`／`rollback.command`、失敗自動回滾、`/health` 回報版本號。之後最小前端（#7）的畫面要顯示版本號（取自 `/health` 或 `app.version`）。
+   > 狀態：已完成。離線更新包、更新與回滾、失敗自動回滾、`/health` 版本號見 #22；畫面顯示版本號見 #7；#16 之後補上更新前檢查記憶體中的草稿（`/health/drafts`）。尚未在 Mac mini 實際安裝過（待院內 IT 確認事項，見 docs/spec.md「部署架構」），第一次發版（VERSION、CHANGELOG.md）由人決定時間。
 
 16. **非同步產生與排隊位置**（在 #11 接上 LLM 之後做；見 docs/decisions.md 2026/12/21。排隊等待上限與數量待醫師確認，見 docs/spec.md 待確認清單）
    > 以 Python 標準庫 `asyncio` 在記憶體中實作工作佇列，取代 `app/llm.py` 只用 Semaphore 的同步等待，不使用 Redis、Celery 等外部服務。

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -197,6 +198,36 @@ def health_url(env=os.environ) -> str:
     return f"{scheme}://127.0.0.1:{env.get('PORT') or 8000}/health"
 
 
+def drafts_url(env=os.environ) -> str:
+    """/health/drafts：草稿份數（#16）。這個端點只接受本機連線，所以一律連 127.0.0.1，
+    只沿用健康檢查網址的 http／https 與連接埠。"""
+    parts = urllib.parse.urlsplit(health_url(env))
+    port = f":{parts.port}" if parts.port else ""
+    return f"{parts.scheme}://127.0.0.1{port}/health/drafts"
+
+
+def active_drafts(url: str) -> int | None:
+    """排隊與生成中的草稿份數；服務沒有回應或舊版沒有這個端點時回傳 None。"""
+    try:
+        ctx = ssl._create_unverified_context()  # 只連本機 127.0.0.1，自簽憑證也接受
+        with urllib.request.urlopen(url, timeout=5, context=ctx) as resp:
+            data = json.loads(resp.read())
+        return int(data["queued"]) + int(data["running"]) + int(data.get("unfetched", 0))
+    except Exception:  # 只是提醒用：任何錯誤（含 http.client 的例外）都當成無法確認
+        return None
+
+
+def drafts_warning() -> str:
+    """重啟服務會清掉記憶體中的草稿：有人正在等時先提醒。"""
+    n = active_drafts(drafts_url())
+    if n is None:
+        return "（無法確認目前是否有醫師在產生草稿：服務沒有回應或是舊版。建議在沒有人使用時進行。）"
+    if not n:
+        return ""
+    return (f"⚠️ 目前有 {n} 份草稿正在排隊、產生或等醫師取走。服務重新啟動後這些草稿會中斷，醫師需要重新產生；"
+            "建議等沒有人使用時再進行。")
+
+
 def venv_python(release_dir: Path) -> Path:
     sub = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     return release_dir / ".venv" / sub
@@ -220,10 +251,14 @@ class InstallResult:
 
 
 class Updater:
-    def __init__(self, base: Path, steps, log=lambda msg: None):
+    def __init__(self, base: Path, steps, log=lambda msg: None, drafts_warning=lambda: "",
+                 confirm_restart=lambda warning: True):
         self.base = Path(base)
         self.steps = steps
         self.log = log
+        # 安裝與自我測試可能要幾分鐘；切換版本前再查一次，期間有人送出草稿時再問一次是否繼續
+        self.drafts_warning = drafts_warning
+        self.confirm_restart = confirm_restart
         self.releases = self.base / "releases"
 
     # 同一時間只能有一個更新在跑
@@ -287,6 +322,12 @@ class Updater:
             self.steps.prepare(release_dir)
             self.log("執行自我測試 …")
             self.steps.self_test(release_dir)
+            if current is not None:
+                warning = self._safe_drafts_warning()
+                if warning.startswith("⚠️"):
+                    self.log(warning)
+                    if not self.confirm_restart(warning):
+                        raise UpdateError("已取消更新，服務不受影響。請在沒有人使用時再試")
         except BaseException:
             discard_new_release()
             raise
@@ -312,6 +353,12 @@ class Updater:
             shutil.rmtree(backup, ignore_errors=True)
         self._prune()
         return InstallResult(info.version, current, self._notes(release_dir, info.version))
+
+    def _safe_drafts_warning(self) -> str:
+        try:
+            return self.drafts_warning() or ""
+        except Exception:
+            return ""
 
     @staticmethod
     def _notes(release_dir: Path, version: str) -> str:
@@ -424,13 +471,17 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     steps = SystemSteps(default_python(), health_url())
-    updater = Updater(args.base, steps, log=print)
+    updater = Updater(args.base, steps, log=print, drafts_warning=drafts_warning,
+                      confirm_restart=(lambda w: True) if args.yes else (lambda w: _confirm("仍要重新啟動服務嗎？")))
 
     try:
         current = read_state(args.base)["current"]
         print(f"目前版本：{current or '（尚未安裝）'}")
         if args.rollback:
             previous = updater.rollback_target()
+            warning = drafts_warning()
+            if warning:
+                print(warning)
             if not args.yes and not _confirm(f"要退回 {previous} 版嗎？"):
                 return 1
             print(f"✅ 已退回 {updater.rollback()} 版")
@@ -448,6 +499,9 @@ def main(argv=None) -> int:
                           "放到「下載項目」或插入 USB 隨身碟後再試。")
                     return 1
             print(f"更新包：{bundle}")
+            warning = drafts_warning() if current else ""
+            if warning:
+                print(warning)
             if not args.yes and not _confirm(f"要更新到 {read_bundle(bundle).version} 版嗎？"):
                 return 1
             result = updater.install(bundle)

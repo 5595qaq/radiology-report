@@ -444,3 +444,125 @@ def test_main_rollback_without_previous_does_not_ask(tmp_path, base, capsys, mon
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("不應詢問"))
     assert update.main(["--base", str(base), "--rollback"]) == 1
     assert "沒有可退回" in capsys.readouterr().out
+
+
+# ---------- 更新會中斷記憶體中的草稿（#16） ----------
+
+def _installed_two_versions(tmp_path, base):
+    install(tmp_path, base, "1.0.0")
+    install(tmp_path, base, "1.1.0")
+
+
+def test_drafts_url_follows_health_url():
+    assert update.drafts_url({}) == "http://127.0.0.1:8000/health/drafts"
+    assert update.drafts_url({"SSL_CERTFILE": "c", "PORT": "9443"}) == "https://127.0.0.1:9443/health/drafts"
+    # 端點只接受本機連線：即使健康檢查網址寫主機名稱，也連 127.0.0.1
+    assert update.drafts_url({"RR_HEALTH_URL": "https://macmini.local:8443/health"}) == \
+        "https://127.0.0.1:8443/health/drafts"
+
+
+def test_active_drafts_unreachable_service_is_none():
+    assert update.active_drafts("http://127.0.0.1:9/health/drafts") is None
+
+
+@pytest.mark.parametrize("answer,code", [("n", 1), ("y", 0)])
+def test_rollback_warns_about_active_drafts(tmp_path, base, capsys, monkeypatch, answer, code):
+    _installed_two_versions(tmp_path, base)
+    monkeypatch.setattr(update, "SystemSteps", lambda *a, **k: FakeSteps())
+    monkeypatch.setattr(update, "active_drafts", lambda url: 2)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or answer)
+    assert update.main(["--base", str(base), "--rollback"]) == code
+    out = capsys.readouterr().out
+    assert "2 份草稿" in out
+    assert len(asked) == 1
+
+
+def test_update_with_yes_still_prints_active_drafts_warning(tmp_path, base, capsys, monkeypatch):
+    install(tmp_path, base, "1.0.0")
+    bundle = make_bundle(tmp_path, "1.1.0")
+    monkeypatch.setattr(update, "SystemSteps", lambda *a, **k: FakeSteps())
+    monkeypatch.setattr(update, "active_drafts", lambda url: 3)
+    assert update.main(["--base", str(base), "--bundle", str(bundle), "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "3 份草稿" in out
+    assert update.read_state(base)["current"] == "1.1.0"
+
+
+def test_no_warning_without_active_drafts(tmp_path, base, capsys, monkeypatch):
+    _installed_two_versions(tmp_path, base)
+    monkeypatch.setattr(update, "SystemSteps", lambda *a, **k: FakeSteps())
+    monkeypatch.setattr(update, "active_drafts", lambda url: 0)
+    assert update.main(["--base", str(base), "--rollback", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "份草稿" not in out and "無法確認" not in out
+
+
+def test_unknown_drafts_prints_note(tmp_path, base, capsys, monkeypatch):
+    _installed_two_versions(tmp_path, base)
+    monkeypatch.setattr(update, "SystemSteps", lambda *a, **k: FakeSteps())
+    monkeypatch.setattr(update, "active_drafts", lambda url: None)
+    assert update.main(["--base", str(base), "--rollback", "--yes"]) == 0
+    assert "無法確認" in capsys.readouterr().out
+
+
+def test_active_drafts_swallows_any_error(monkeypatch):
+    import http.client
+
+    def boom(*a, **k):
+        raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr(update.urllib.request, "urlopen", boom)
+    assert update.active_drafts("http://127.0.0.1:8000/health/drafts") is None
+
+
+def test_drafts_rechecked_right_before_restart(tmp_path, base):
+    install(tmp_path, base, "1.0.0")
+    steps = FakeSteps()
+    logs = []
+    checks = []
+
+    def warning():
+        checks.append([c[0] for c in steps.calls])
+        return "⚠️ 目前有 1 份草稿"
+
+    updater = update.Updater(base, steps, log=logs.append, drafts_warning=warning)
+    updater.install(make_bundle(tmp_path, "1.1.0"))
+    assert checks == [["prepare", "self_test"]]          # 安裝與自我測試之後、重啟之前
+    assert "⚠️ 目前有 1 份草稿" in logs
+
+
+def test_active_drafts_counts_unfetched(monkeypatch):
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def read(self):
+            return b'{"queued": 1, "running": 1, "unfetched": 2}'
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", lambda *a, **k: Resp())
+    assert update.active_drafts("http://127.0.0.1:8000/health/drafts") == 4
+
+
+def test_declining_restart_cancels_update_before_switch(tmp_path, base):
+    install(tmp_path, base, "1.0.0")
+    steps = FakeSteps()
+    updater = update.Updater(base, steps, drafts_warning=lambda: "⚠️ 目前有 1 份草稿",
+                             confirm_restart=lambda w: False)
+    with pytest.raises(update.UpdateError, match="已取消更新"):
+        updater.install(make_bundle(tmp_path, "1.1.0"))
+    assert update.read_state(base)["current"] == "1.0.0"
+    assert not (base / "releases" / "1.1.0").exists()
+    assert ("restart",) not in steps.calls
+
+
+def test_drafts_check_error_does_not_break_update(tmp_path, base):
+    install(tmp_path, base, "1.0.0")
+
+    def boom():
+        raise RuntimeError("x")
+    updater = update.Updater(base, FakeSteps(), drafts_warning=boom)
+    updater.install(make_bundle(tmp_path, "1.1.0"))
+    assert update.read_state(base)["current"] == "1.1.0"

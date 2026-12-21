@@ -424,6 +424,24 @@ def test_finished_job_deleted_after_max_retention_even_if_never_fetched():
     run(body)
 
 
+def test_counts_include_unfetched_results():
+    async def body():
+        llm, clock = GatedLLM(), Clock()
+        q = make(llm, clock)
+        job = q.submit(plan(5))
+        q.submit(plan(6))
+        await settle()
+        assert q.counts() == {"queued": 1, "running": 1, "unfetched": 0}
+        llm.finish(0, reply(5))
+        await settle()
+        assert q.counts() == {"queued": 0, "running": 1, "unfetched": 1}
+        q.view(job.id)
+        assert q.counts() == {"queued": 0, "running": 1, "unfetched": 0}
+        llm.finish(1, reply(6))
+        await settle()
+    run(body)
+
+
 def test_refetch_does_not_extend_grace():
     async def body():
         llm, clock = GatedLLM(), Clock()
