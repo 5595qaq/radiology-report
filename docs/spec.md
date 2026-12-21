@@ -104,7 +104,7 @@ rec: biopsy or imaging 3m
 | F10 | 記錄醫師修改 | 去識別化後保存修改前後 | 加分 |
 | F11 | 修訂分期 | 複製原勾選表修改；加註修訂日期與來源；取消項印 □；重新產生 IMP 與總分期 | 重要 |
 
-功能編號與優先順序可能依醫師意見調整（醫師希望最常用的編在 F1–F4，含義待確認）。
+功能編號與優先順序可能依醫師意見調整。（醫師先前提到的「F1–F4」是誤說，不必處理。）
 
 ## 部署架構（架構 A）
 
@@ -176,7 +176,6 @@ rec: biopsy or imaging 3m
 ## 待醫師確認
 
 - 格式與段落結構是否一一對應（report_05、07、10、13 的分類）
-- F1–F4 是指功能優先順序還是鍵盤快捷鍵（報告系統已用 F2 存檔、F9 暫存）
 - 系統能否依開單資訊自動預選格式
 - 標準句可否順便修正文法
 - 修訂分期兩份勾選表超過 4000 字時怎麼處理（範例約 5500 字，目前只提醒；報告系統的字數算法，換行算幾個字）；修訂版是否也要 IMP 行（目前依 F11 附上重新產生的 IMP；範例的修訂版沒有）
@@ -199,4 +198,4 @@ rec: biopsy or imaging 3m
 - LLM 寫異常句（`app/sentences.py`）：(1) prompt 範例（`app/prompts/sentence_examples.yaml`，取自 report_03、06、09 並刪去關鍵字沒有的內容）是否可用；(2) 逐句比對的部位詞與發現詞表是否需要增減（例如 post-op 與 stitches 視為同一類、decrease 與 response 視為同一類）；(3) 多個肺葉寫在同一行時，段落標題目前印 `Right Middle Lobe, Right Lower Lobe`；(4) `other` 的句子目前不放標題，放在報告哪個段落待定；(5) LLM 無法使用時改放關鍵字原文，Impression 印成 `LLL: part solid nodule 16.3mm, ...`，是否可以
 - 報告檢查（F6，`app/report_checks.py`）的判定方式請確認：(1) report_06（Findings 寫 `MLL`、Impression 寫 right lower lobe）與 report_16（上葉標題下寫 LLL 的病灶）不在 spec 列出的錯誤範例中，但程式判定為不一致，是否確為錯誤；(2) 檢查項 5 以 Impression 第一項當作主要病灶，與 Location 比對；(3) 檢查項 4 的判讀類別只分 malignant（meta、malignancy、carcinoma、tumor…）、indeterminate、benign（benign、inflammatory），是否要增加；(4) Findings 沒寫比較日期而 Impression 寫了（report_02、05、07）目前不提醒；(5) N2 未細分也列入檢查項 7
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
-- 非同步產生草稿（`docs/tasks.md` #16）：排隊最多可等幾分鐘（暫定 5 分鐘）、最多幾份同時排隊（暫定 20 份）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認
+- 非同步產生草稿（`docs/tasks.md` #16）：排隊最多可等幾分鐘（暫定 5 分鐘，`DRAFT_MAX_WAIT`）、最多幾份同時排隊（暫定 20 份，`DRAFT_MAX_QUEUED`）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認

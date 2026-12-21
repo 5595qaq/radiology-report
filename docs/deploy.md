@@ -85,6 +85,9 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    #   llama.cpp／vLLM：export LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'（未實測）
    # 輸出上限（tokens），預設 4096：
    # export LLM_MAX_TOKENS=4096
+   # 非同步產生草稿：排隊最久幾秒（預設 300）、最多幾份排隊（預設 20）；設定有誤時用預設值並在 app.log 提醒：
+   # export DRAFT_MAX_WAIT=300
+   # export DRAFT_MAX_QUEUED=20
    # log 保留天數（1–3650），預設 30；設定有誤時用 30 天並在 app.log 提醒：
    # export LOG_RETENTION_DAYS=30
    export PORT=8000

@@ -24,7 +24,7 @@ import yaml
 from app.anatomy import allowed_sides, find_lobes, find_sides
 from app.keywords import ParsedKeywords
 from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
-from app.phrases import LOBE_NAMES, apply_phrases
+from app.phrases import LOBE_NAMES, PhraseResult, apply_phrases
 
 EXAMPLES_PATH = Path(__file__).resolve().parent / "prompts" / "sentence_examples.yaml"
 EXAMPLES: list[dict] = yaml.safe_load(EXAMPLES_PATH.read_text(encoding="utf-8"))
@@ -32,7 +32,7 @@ EXAMPLES: list[dict] = yaml.safe_load(EXAMPLES_PATH.read_text(encoding="utf-8"))
 MAX_LLM_UNITS = 20          # 一次交給 LLM 的段落上限；超過就不送（prompt 太長、等太久）
 MAX_PROMPT_CHARS = 12_000   # 約 3–4k tokens；Ollama 預設上下文長度有限（docs/risks.md）
 
-Source = Literal["phrase", "llm", "keywords"]
+Source = Literal["phrase", "llm", "keywords", "pending"]
 
 
 class SupportsGenerateJson(Protocol):
@@ -460,32 +460,67 @@ def check_examples() -> list[str]:
 
 # ---------- 組合 ----------
 
+@dataclass(frozen=True)
+class SentencePlan:
+    """呼叫 LLM 前就能決定的部分：常見句型、要交給 LLM 的單位與 prompt。"""
+    parsed: ParsedKeywords
+    phrases: PhraseResult
+    units: tuple[Unit, ...]
+    prompt: str | None              # None：不需要 LLM，或異常項目太多不送
+    warnings: tuple[str, ...] = ()
+
+
+def plan_sentences(parsed: ParsedKeywords) -> SentencePlan:
+    """parsed 必須沒有錯誤。"""
+    phrases = apply_phrases(parsed)
+    units = tuple(build_units(parsed))
+    if not units:
+        return SentencePlan(parsed, phrases, units, None)
+    prompt = build_prompt(list(units), parsed.cmp_date)
+    if len(units) > MAX_LLM_UNITS or len(prompt) > MAX_PROMPT_CHARS:
+        return SentencePlan(parsed, phrases, units, None,
+                            (f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文",))
+    return SentencePlan(parsed, phrases, units, prompt)
+
+
+LLM_NOT_CONFIGURED = "LLM 未設定，異常句已放入關鍵字原文"
+
+
+def llm_warning(exc: LLMError) -> str:
+    """LLM 錯誤對應的固定提醒（不含例外訊息）。"""
+    if isinstance(exc, LLMBusy):
+        return "LLM 忙碌中（排隊逾時），異常句已放入關鍵字原文"
+    if isinstance(exc, LLMTruncated):
+        return "LLM 輸出太長被截斷，異常句已放入關鍵字原文；可減少一次輸入的項目"
+    if isinstance(exc, LLMConfigError):
+        return "LLM 設定有誤（請管理者檢查環境變數），異常句已放入關鍵字原文"
+    return "LLM 無法使用，異常句已放入關鍵字原文"
+
+
 async def write_sentences(parsed: ParsedKeywords, client: SupportsGenerateJson | None) -> SentenceResult:
     """parsed 必須沒有錯誤。client 為 None 表示 LLM 未設定。"""
-    phrases = apply_phrases(parsed)
-    units = build_units(parsed)
-    warnings: list[str] = []
-    checked: _Checked | None = None
-
-    if units:
-        prompt = build_prompt(units, parsed.cmp_date)
-        if len(units) > MAX_LLM_UNITS or len(prompt) > MAX_PROMPT_CHARS:
-            warnings.append(f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文")
-        elif client is None:
-            warnings.append("LLM 未設定，異常句已放入關鍵字原文")
+    plan = plan_sentences(parsed)
+    warnings = list(plan.warnings)
+    output = None
+    if plan.prompt is not None:
+        if client is None:
+            warnings.append(LLM_NOT_CONFIGURED)
         else:
             try:
-                output = await client.generate_json(prompt, SCHEMA)
-            except LLMBusy:
-                warnings.append("LLM 忙碌中（排隊逾時），異常句已放入關鍵字原文")
-            except LLMTruncated:
-                warnings.append("LLM 輸出太長被截斷，異常句已放入關鍵字原文；可減少一次輸入的項目")
-            except LLMConfigError:
-                warnings.append("LLM 設定有誤（請管理者檢查環境變數），異常句已放入關鍵字原文")
-            except LLMError:
-                warnings.append("LLM 無法使用，異常句已放入關鍵字原文")
-            else:
-                checked = _verify(units, output, parsed.cmp_date)
+                output = await client.generate_json(plan.prompt, SCHEMA)
+            except LLMError as exc:
+                warnings.append(llm_warning(exc))
+    return assemble(plan, output, warnings)
+
+
+def assemble(plan: SentencePlan, output: dict | None, warnings: list[str] | tuple[str, ...] = (),
+             pending: bool = False) -> SentenceResult:
+    """組合段落與 Impression。output 為 None 時交給 LLM 的段落放關鍵字原文；
+    pending=True 表示 LLM 還在排隊或生成，這些段落標為 pending（內容仍是關鍵字原文）。"""
+    parsed, phrases, units = plan.parsed, plan.phrases, plan.units
+    warnings = list(warnings)
+    fallback: Source = "pending" if pending else "keywords"
+    checked = _verify(list(units), output, parsed.cmp_date) if output is not None else None
 
     # 段落：句型與 LLM 依輸入順序，肺葉在前、other 在後
     blocks: list[tuple[tuple, Paragraph, Unit | None]] = []
@@ -495,7 +530,7 @@ async def write_sentences(parsed: ParsedKeywords, client: SupportsGenerateJson |
         if checked and u.id in checked.sentences:
             para = Paragraph(u.kind, u.index, u.title, "llm", tuple(checked.sentences[u.id]))
         else:
-            para = Paragraph(u.kind, u.index, u.title, "keywords", (Sentence(u.keyword_text),))
+            para = Paragraph(u.kind, u.index, u.title, fallback, (Sentence(u.keyword_text),))
         blocks.append((u.order, para, u))
     blocks.sort(key=lambda b: b[0])
     paragraphs = tuple(p for _, p, _ in blocks)
@@ -514,7 +549,7 @@ async def write_sentences(parsed: ParsedKeywords, client: SupportsGenerateJson |
         items += checked.impression
     for u in units:
         if not checked or u.id not in checked.impression_units:
-            items.append((u.order, ImpressionItem(u.keyword_impression, "keywords")))
+            items.append((u.order, ImpressionItem(u.keyword_impression, fallback)))
             if checked:
                 warnings.append(f"Impression 缺少第 {number[u.id]} 段的發現，已放入關鍵字原文")
     items.sort(key=lambda x: x[0])
