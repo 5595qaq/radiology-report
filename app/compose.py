@@ -6,6 +6,8 @@
 - other 段落：格式有 other 段落位置（A、C）就合成一段，標題 "Others"（借用格式 D 的原文標題）；
   否則寫進 other 類段落（D 的 Others）；都沒有（B）就回報錯誤，不丟掉內容。
 - E（自由格式）依輸入順序各自成段。
+有 lung_form 時，依勾選結果由規則產生肺癌勾選表，空一行接在自由文字後面（依範例
+data/samples/lung_form/example_with_free_text.txt）；勾選表有錯誤時整份不產生，字數以合併後的全文計算。
 錯誤與提醒訊息不回填輸入內容（spec「Log」）。
 """
 
@@ -16,8 +18,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.checks import MAX_CHARS, char_count
 from app.formats import FORMATS, MAX_ITEMS, Format, Key, Paragraph, ReportInput, ReportResult, Text, render
 from app.keywords import parse_keywords
+from app.lung_form import LungForm, generate as generate_form
 
 OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待醫師確認，見 docs/spec.md）
 
@@ -55,6 +59,11 @@ class ComposeRequest(BaseModel):
     paragraphs: list[DraftParagraph] = Field(default=[], max_length=MAX_ITEMS)
     impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
     recommendation: Text | None = None
+    lung_form: LungForm | None = None   # 附上肺癌勾選表（勾選結果，不收前端產生的文字）
+
+
+FORM_SEPARATOR = "\r\n\r\n"   # 自由文字與勾選表之間空一行
+_OVER = f"報告超過 {MAX_CHARS} 字"
 
 
 def input_fields(format_id: str) -> list[str]:
@@ -154,9 +163,19 @@ def compose(req: ComposeRequest) -> ReportResult:
             recommendation = rec
             warnings.append("Recommendation 為 rec 的關鍵字原文，請確認寫法")
 
+    form = generate_form(req.lung_form) if req.lung_form is not None else None
+    if form is not None:
+        errors += [f"勾選表：{e}" for e in form.errors]
+        warnings += [f"勾選表：{w}" for w in form.warnings]
+
     if errors:
         return ReportResult(None, tuple(errors), tuple(warnings))
     result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
                                 impression=impression, recommendation=recommendation))
-    return ReportResult(result.text, tuple(_label(e) for e in result.errors),
-                        tuple(warnings) + tuple(result.warnings))
+    warnings += [w for w in result.warnings if w != _OVER]
+    if result.text is None:
+        return ReportResult(None, tuple(_label(e) for e in result.errors), tuple(warnings))
+    text = result.text + FORM_SEPARATOR + form.text if form is not None else result.text
+    if char_count(text) > MAX_CHARS:   # 合併後的全文才是貼回報告系統的字數
+        warnings.append(_OVER)
+    return ReportResult(text, (), tuple(warnings))

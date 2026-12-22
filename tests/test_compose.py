@@ -194,3 +194,62 @@ def test_format_d_llm_sentences_not_prefixed():
     text = ok("格式: D\nRUL: nodule\n", fields={"clinical_info": "x"},
               paragraphs=[{**lobe("Right Upper Lobe", "A nodule in the RUL."), "source": "llm"}], impression=["x"])
     assert "2.Lungs:\r\nA nodule in the RUL.\r\n" in text
+
+
+# ---------- 附上肺癌勾選表 ----------
+
+FORM = {"imaging_date": "2026/09/30", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
+        "size_cm": "5.1", "t": ["T4_nodule"], "n": ["N2b"], "m": ["M1c1"]}
+C_KW = "格式: C\nRLL: mass 5.1cm\n"
+C_PARAS = [lobe("Right Lower Lobe", "A mass.")]
+
+
+def test_lung_form_appended_after_free_text_with_one_blank_line():
+    """依範例（data/samples/lung_form/example_with_free_text.txt）：自由文字後空一行接勾選表。"""
+    from app.lung_form import LungForm, generate
+    form_text = generate(LungForm(**FORM)).text
+    text = ok(C_KW, paragraphs=C_PARAS, impression=["Lung cancer."], lung_form=FORM)
+    assert text.endswith("Impression:\r\nLung cancer.\r\n\r\n" + form_text)
+    assert "T4N2bM1c1, stage IVB" in text
+    assert "\n" not in text.replace("\r\n", "")
+
+
+def test_lung_form_errors_block_report():
+    result = run(C_KW, paragraphs=C_PARAS, impression=["x"], lung_form={**FORM, "m": ["M1c"]})
+    assert result.text is None
+    assert result.errors and all(e.startswith("勾選表：") for e in result.errors)
+
+
+def test_lung_form_warnings_prefixed():
+    result = run(C_KW, paragraphs=C_PARAS, impression=["x"], lung_form={**FORM, "t": ["T1c"]})
+    assert result.text is not None
+    assert any(w.startswith("勾選表：") and "T 類別與大小不符" in w for w in result.warnings)
+
+
+def test_char_limit_counts_free_text_and_form_together():
+    long = "x" * 2600   # 自由文字本身不到 4000 字，加上勾選表才超過
+    alone = run(C_KW, paragraphs=[lobe("Right Lower Lobe", long)], impression=["x"])
+    assert not any("4000" in w for w in alone.warnings)
+    both = run(C_KW, paragraphs=[lobe("Right Lower Lobe", long)], impression=["x"], lung_form=FORM)
+    assert sum("4000" in w for w in both.warnings) == 1
+
+
+def test_free_text_errors_still_reported_with_form():
+    result = run("格式: D\nRML: x\n", paragraphs=[lobe("Right Middle Lobe", "x")], impression=["x"],
+                 lung_form=FORM)
+    assert result.text is None and any("CLINICAL INFORMATION" in e for e in result.errors)
+
+
+def test_api_compose_lung_form_validation_prefixed():
+    r = client.post("/api/report/compose", json={
+        "keywords": C_KW, "paragraphs": C_PARAS, "lung_form": {**FORM, "imaging_date": ""}})
+    assert r.status_code == 422
+    assert r.json()["errors"] == ["勾選表：日期格式應為 YYYY/MM/DD"]
+
+
+def test_api_compose_with_lung_form():
+    body = client.post("/api/report/compose", json={
+        "keywords": C_KW, "paragraphs": C_PARAS, "impression": ["x"], "lung_form": FORM}).json()
+    assert body["errors"] == []
+    assert "Imaging Report Form for the Lung Cancer" in body["text"]
+    assert body["chars"] == len(body["text"].replace("\r\n", "\n"))

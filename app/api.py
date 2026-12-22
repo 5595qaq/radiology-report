@@ -154,8 +154,9 @@ def report_fields() -> dict:
 def report_compose(request: ComposeRequest) -> dict:
     """關鍵字＋草稿結果 → 完整自由文字報告（段落位置、Recommendation 都由規則決定）。"""
     result = compose(request)
-    logger.info("report_compose ok=%s paragraphs=%d errors=%d warnings=%d",
-                result.text is not None, len(request.paragraphs), len(result.errors), len(result.warnings))
+    logger.info("report_compose ok=%s paragraphs=%d lung_form=%s errors=%d warnings=%d",
+                result.text is not None, len(request.paragraphs), request.lung_form is not None,
+                len(result.errors), len(result.warnings))
     return {
         "text": result.text,
         "errors": list(result.errors),
@@ -342,6 +343,8 @@ def _message(error: dict) -> str:
     message = _field_message(error)
     # revised 內的欄位錯誤與整體檢查（loc 為 body.revised）都標明是修訂版；只有整個 revised 缺漏時不標
     in_revised = len(loc) > 1 and loc[1] == "revised" and not (len(loc) == 2 and error.get("type") == "missing")
+    if len(loc) > 2 and loc[1] == "lung_form":   # 自由文字報告附上的勾選表
+        return f"勾選表：{message}"
     return f"修訂版：{message}" if in_revised else message
 
 
