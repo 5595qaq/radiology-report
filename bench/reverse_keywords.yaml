@@ -1,0 +1,211 @@
+# 反向測試（docs/tasks.md #13）：從 data/samples/free_text/ 每份報告抽出「醫師會輸入的關鍵字」。
+# 由 AI 依報告內容整理，未經醫師確認；只用去識別化範例。
+#
+# 欄位：
+#   format_note  依段落結構判斷的格式（spec 待醫師確認：report_05、07、10、13 的分類）
+#   example      是 prompt 範例（app/prompts/sentence_examples.yaml 取自 report_03、06、09），統計時另外列出
+#   fields       畫面上另外填的欄位（app/compose.py FIELD_LABELS）
+#   note         抽關鍵字時與原文不同的地方
+
+report_01:
+  format_note: A（Clinical Information、Comparison、Other Lung Fields）
+  keywords: |
+    格式: A
+    CMP: 2023/12/18
+    RUL: post-op thickening + stitches, stable
+    LLL: part solid nodule 16.3mm, prev 35mm, response
+    other: internal fixation plate, L clavicle
+    rec: f/u 3m
+  fields:
+    stable_items: focal interlobular thickening and surgical stitch retention
+  note: 原文 Recommendation 寫「Biopsy check or imaging study」，關鍵字只寫追蹤月數
+
+report_02:
+  format_note: B（Clinic information、Lungs and Pleura、Heart、Bone Structures）
+  keywords: |
+    格式: B
+  fields:
+    primary_cancer: Adenocarcinoma of sigmoid colon s/p
+    primary_cancer_short: colon cancer
+  note: 全部正常；原文 Impression 第 1 條「Stable, comparing previous CT (2023/6/29)」B 沒有對應的關鍵字
+
+report_03:
+  format_note: E（Clinical History、Remaining Lung Parenchyma，非固定格式）
+  example: true
+  keywords: |
+    格式: E
+    CMP: 2023/12/14
+    LUL: GGO, stable
+    LLL: post-op change, s/p lobectomy, no recurrence
+
+report_04:
+  format_note: D（CLINICAL INFORMATION、1.Lungs–6.Bones）
+  keywords: |
+    格式: D
+    RML: dense nodule 3.5mm
+    other: atherosclerotic changes, coronary artery
+    rec: follow up 12m
+  fields:
+    clinical_info: abnormal GGO over chest CT
+
+report_05:
+  format_note: D（1.Lung–7.Others），沒有 CLINICAL INFORMATION
+  keywords: |
+    格式: D
+    CMP: 2023/09/19
+    RLL/LLL: bronchiectasis and honeycombing, UIP, IPF, stable
+    other: subcentimeter mediastinal lymph nodes, likely reactive
+    other: atherosclerotic plaques, coronary artery and aortic arch
+    other: cardiomegaly
+    rec: clinical correlation and cardiac ultrasound
+  fields:
+    clinical_info: Chest CT
+  note: 原文沒有 CLINICAL INFORMATION，D 必填，暫填 Chest CT；原文「bilateral lower lung」寫成 RLL/LLL
+
+report_06:
+  format_note: E（Procedure、Lungs、Vasculature，非固定格式）
+  example: true
+  keywords: |
+    格式: E
+    LUL: dense opacity 2.3cm, adjacent linear infiltration
+    RUL: opacity 1.0cm, adjacent linear infiltration
+    RML/RLL/LLL: linear infiltration, likely fibrosis
+    RML: suspicious clip
+    other: emphysematous changes, both lungs
+    other: subcentimeter mediastinal lymph nodes, likely reactive
+    other: atherosclerotic plaques, aortic arch
+  note: 原文 Findings 寫 MLL（無效縮寫），Impression 寫 right lower lobe，這裡用 RLL
+
+report_07:
+  format_note: C（Study Type、Mediastinum ,Hila and Pleura）
+  keywords: |
+    格式: C
+    CMP: 2023/07/03
+    LLL: juxtapleural nodule 5mm
+  note: 原文 Impression「Stable chest, comparing 2023/07/03」
+
+report_08:
+  format_note: E（TECHNIQUE、Other Lobes、Pleura、Bones，非固定格式）
+  keywords: |
+    格式: E
+    RLL/LLL: consolidation with air bronchograms, pneumonia
+    RML: infiltration, likely infection or inflammation
+    other: bilateral pleural effusion
+  note: 原文寫 right middle lung，這裡用 RML
+
+report_09:
+  format_note: E（Procedure、Cardiovascular，非固定格式）
+  example: true
+  keywords: |
+    格式: E
+    RLL: multiple nodules in both lungs, largest 11.7mm
+    RUL: thick-walled cavity lesion 55.4mm, R/O infection, inflammation or metastasis
+    other: atherosclerotic plaques, coronary arteries
+    rec: PET-CT or biopsy
+
+report_10:
+  format_note: D（1.Lungs–6.Bones），Clinic information 為 B 的寫法
+  keywords: |
+    格式: D
+    CMP: 2023/09/25
+    RLL: GGO 8.5mm, stable
+    LLL: new GGO 8.3mm, suspicious
+    other: atherosclerotic changes, coronary arteries and aortic arch
+    other: spur formation
+    rec: f/u 6m
+  fields:
+    clinical_info: LLL adenocarcinoma, pT3N0 post VATS LLL lobectomy
+
+report_11:
+  format_note: C（Study Type、Mediastinum ,Hila and Pleura）
+  keywords: |
+    格式: C
+    CMP: 2022/11/29
+    LLL: GGO 4 mm, stable
+    Lingula: linear infiltration, likely post-inflammatory change
+  note: 原文 Impression 寫 6.5 mm、RUL（與 Findings 不一致），關鍵字依 Findings
+
+report_12:
+  format_note: C
+  keywords: |
+    格式: C
+    CMP: 2023/07/24
+    RUL: GGO 6.5 mm, stable
+
+report_13:
+  format_note: D（1.Lungs–6.Bones），沒有 CLINICAL INFORMATION
+  keywords: |
+    格式: D
+    RML: reticular infiltration
+  fields:
+    clinical_info: Chest CT
+  note: 原文沒有 CLINICAL INFORMATION，D 必填，暫填 Chest CT
+
+report_14:
+  format_note: A
+  keywords: |
+    格式: A
+    CMP: 2024/03/07
+    LUL/LLL: post-op thickening + stitches, stable
+    LUL: GGO 3mm, suspicious
+    rec: f/u 6m
+  fields:
+    stable_items: focal interlobular thickening and surgical stitch retention
+  note: 原文 Comparison 寫 2023/03（只有年月），Impression 寫 2024/03/07，關鍵字用 2024/03/07
+
+report_15:
+  format_note: B
+  keywords: |
+    格式: B
+  fields:
+    primary_cancer: Adenocarcinoma of sigmoid colon,s/p laparoscopic sigmoidectomy
+    primary_cancer_short: colon cancer
+  note: 全部正常
+
+report_16:
+  format_note: A
+  keywords: |
+    格式: A
+    CMP: 2024/01/01
+    RUL/LUL: post-op thickening + stitches, stable
+    LLL: infiltration and GGO, likely post-op change
+    rec: f/u 3-6m
+  fields:
+    stable_items: focal interlobular thickening and surgical stitch retention
+
+report_17:
+  format_note: B
+  keywords: |
+    格式: B
+    CMP: 2024/03/18
+    RUL/RML/RLL/LUL/LLL: GGO opacities, stable
+    other: atherosclerotic plaques, coronary artery
+  fields:
+    primary_cancer: Status post colon cancer surgery
+    primary_cancer_short: colon cancer
+  note: 原文「both lung」寫成五個肺葉；冠狀動脈斑塊原文寫在 Mediastinum，B 沒有 other 的位置（預期組合失敗）
+
+report_18:
+  format_note: C
+  keywords: |
+    格式: C
+    CMP: 2023/12/18
+    RUL: GGO 4 mm, stable
+
+report_19:
+  format_note: C
+  keywords: |
+    格式: C
+    CMP: 2023/08/21
+    LLL: GGO 6.0 mm, stable
+    other: atherosclerotic plaques, coronary artery
+  note: 原文段落標題寫 Right Upper Lobe、內容寫 LLL，關鍵字依內容
+
+report_20:
+  format_note: D
+  keywords: |
+    格式: D
+    RLL: small GGO and small juxtapleural nodule, all smaller than 6mm
+    rec: follow up 12m
+  fields:
+    clinical_info: abnormal GGO over chest CT
