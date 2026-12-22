@@ -17,6 +17,8 @@
   };
 
   let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
+  let formatInfo = {};        // 格式 → {id, name, example, phrases}（/api/report/options）
+  const FORMAT_LINE = /^[ \t]*格式[ \t]*[:：].*$/m;
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
@@ -78,6 +80,74 @@
       label.append(f.label, input);
       return label;
     }));
+  }
+
+  // ---------- 格式選擇與關鍵字寫法 ----------
+
+  function renderOptions(options) {
+    formatInfo = {};
+    formatFields = {};
+    const box = el("format-options");
+    box.replaceChildren(...options.formats.map((f) => {
+      formatInfo[f.id] = f;
+      formatFields[f.id] = f.fields;
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "report-format";
+      input.value = f.id;
+      const id = document.createElement("b");
+      id.textContent = f.id;
+      label.append(input, " ", id, ` ${f.name}`);
+      return label;
+    }));
+    el("lobe-list").textContent = options.lobes.map((l) => `${l.abbr}（${l.name}）`).join("、");
+  }
+
+  function pickFormat(id) {
+    // 已有「格式:」那一行就改寫，沒有才加在最前面，不會出現兩行格式
+    const text = el("keywords").value;
+    el("keywords").value = FORMAT_LINE.test(text)
+      ? text.replace(FORMAT_LINE, `格式: ${id}`)
+      : `格式: ${id}\n${text}`;
+    onKeywordsInput();
+    el("keywords").focus();
+  }
+
+  function syncPicker() {
+    // 醫師直接打「格式:」也同步勾選；沒有或寫錯時全部不勾
+    const format = formatOf(el("keywords").value);
+    for (const input of document.querySelectorAll('input[name="report-format"]')) {
+      input.checked = input.value === format;
+    }
+    const info = formatInfo[format];
+    const phrases = info ? info.phrases : [];
+    el("phrase-help").hidden = phrases.length === 0;
+    el("phrase-list").replaceChildren(...phrases.map((p) => {
+      const li = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = p;
+      li.appendChild(code);
+      return li;
+    }));
+    el("insert-example").textContent = info ? `插入格式 ${format} 範例` : "插入範例（格式 A）";
+  }
+
+  function insertExample() {
+    const format = formatOf(el("keywords").value) || "A";
+    const info = formatInfo[format];
+    if (!info) return;
+    const rest = el("keywords").value.replace(FORMAT_LINE, "").trim();
+    if (rest && !window.confirm("以範例取代目前的關鍵字嗎？")) return;
+    el("keywords").value = `格式: ${format}\n${info.example}`;
+    onKeywordsInput();
+  }
+
+  function onKeywordsInput() {
+    renderFields();
+    syncPicker();
+    updateCopy();
+    if (keywordsChanged()) setStatus("關鍵字已修改，請重新產生草稿");
   }
 
   function currentFields(format) {
@@ -382,11 +452,9 @@
   async function init() {
     el("app-report").addEventListener("click", () => showApp("report"));
     el("app-lung").addEventListener("click", () => showApp("lung"));
-    el("keywords").addEventListener("input", () => {
-      renderFields();
-      updateCopy();
-      if (keywordsChanged()) setStatus("關鍵字已修改，請重新產生草稿");
-    });
+    el("keywords").addEventListener("input", onKeywordsInput);
+    el("format-options").addEventListener("change", (event) => pickFormat(event.target.value));
+    el("insert-example").addEventListener("click", insertExample);
     el("keywords").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
@@ -435,14 +503,15 @@
     el("clear-report").addEventListener("click", clearAll);
     el("report-copy").addEventListener("click", onCopy);
     showApp("report");
-    // 欄位清單最後才載入：載入前輸入與按鈕已可使用，載入後依目前的格式補上欄位
-    const data = await request("/api/report/fields");
+    // 格式與欄位最後才載入：載入前輸入與按鈕已可使用，載入後依目前的格式補上
+    const data = await request("/api/report/options");
     if (data.errors) {
-      showList("keyword-errors", ["無法載入格式欄位，請重新整理頁面"]);
+      showList("keyword-errors", ["無法載入報告格式，請重新整理頁面"]);
       return;
     }
-    formatFields = data;
+    renderOptions(data);
     renderFields();
+    syncPicker();
   }
 
   init();

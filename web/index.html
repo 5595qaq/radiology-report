@@ -21,9 +21,29 @@
 
   <main id="report-app">
     <section id="keyword-pane">
-      <label for="keywords">關鍵字（一行一項：格式、CMP、肺葉縮寫、other、rec）</label>
+      <fieldset id="format-picker">
+        <legend>報告格式</legend>
+        <div id="format-options"></div>
+      </fieldset>
+      <label for="keywords">關鍵字（一行一項，「名稱: 內容」）</label>
       <textarea id="keywords" rows="9" spellcheck="false" autocomplete="off"
-                placeholder="格式: A&#10;CMP: 2023/12/18&#10;RUL: post-op thickening + stitches, stable&#10;LLL: part solid nodule 16.3mm, prev 35mm, response&#10;other: internal fixation plate, L clavicle&#10;rec: biopsy or imaging 3m"></textarea>
+                placeholder="先選上方的報告格式，再一行一項輸入關鍵字；寫法見下方「關鍵字寫法」"></textarea>
+      <details id="keyword-help" open>
+        <summary>關鍵字寫法</summary>
+        <table>
+          <tr><th>格式</th><td>由上方「報告格式」選擇，會自動寫入</td><td><code>格式: A</code></td></tr>
+          <tr><th>CMP</th><td>比較的舊片日期</td><td><code>CMP: 2023/12/18</code></td></tr>
+          <tr><th>肺葉</th><td><span id="lobe-list"></span><br>一行可寫多個（<code>RML/RLL</code>）；內容以逗號分開；<code>prev 35mm</code> 是舊片大小</td>
+              <td><code>LLL: part solid nodule 16.3mm, prev 35mm, response</code></td></tr>
+          <tr><th>other</th><td>肺以外的發現，一行一項，可寫多行</td><td><code>other: internal fixation plate, L clavicle</code></td></tr>
+          <tr><th>rec</th><td>建議與追蹤時間</td><td><code>rec: f/u 3m</code></td></tr>
+        </table>
+        <div id="phrase-help" hidden>
+          本格式的常見句型（這樣寫會套用醫師的固定句子）：
+          <ul id="phrase-list"></ul>
+        </div>
+        <button type="button" id="insert-example">插入本格式範例</button>
+      </details>
       <div id="report-fields"></div>
       <div class="row">
         <label><input type="checkbox" id="attach-lung-form"> 附上肺癌勾選表（取自「肺癌勾選表」分頁的勾選）</label>

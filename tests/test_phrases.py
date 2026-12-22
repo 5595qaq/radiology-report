@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from app.keywords import parse_keywords
-from app.phrases import apply_phrases
+from app.phrases import PHRASE_EXAMPLES, apply_phrases
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "data" / "samples" / "free_text"
@@ -154,3 +154,17 @@ def test_parsed_with_errors_is_rejected():
     parsed = parse_keywords("格式: X\n")
     with pytest.raises(ValueError):
         apply_phrases(parsed)
+
+
+# ---------- 畫面上的常見句型寫法（/api/report/options） ----------
+
+@pytest.mark.parametrize("fmt, example", [(f, e) for f, es in PHRASE_EXAMPLES.items() for e in es])
+def test_phrase_examples_really_trigger_phrases(fmt, example):
+    """畫面告訴醫師「這樣寫會套用常見句型」，就必須真的套用。"""
+    keywords = f"格式: {fmt}\nCMP: 2023/12/18\n{example}\n"
+    if fmt == "D":
+        keywords += "RML: dense nodule 3.5mm\n"   # D 的追蹤句要有肺葉病灶
+    parsed = parse_keywords(keywords)
+    assert parsed.errors == ()
+    result = apply_phrases(parsed)
+    assert result.matched or result.impression_tail
