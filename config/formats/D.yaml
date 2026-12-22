@@ -10,29 +10,37 @@ header:
   - title: "Technique"
     default: "Axial imaging of the chest was obtained without contrast."
 
+# Findings 依「心 → 肺 → 縱隔 → 骨 → 其它」排列（醫師 2026/12/22 回覆；初版，段落歸類待醫師確認，見 docs/spec.md）
 findings:
   numbered: true          # 段落標題加編號：1.Lungs、2,Mediastinum…（醫師原文第 2 項用逗號，待確認是否統一）
   sections:
-    - key: lungs
-      title: "Lungs"
-      normal: null        # 一定會有結節描述
-    - key: mediastinum
-      title: "Mediastinum"
-      normal: "Lymph Nodes:no mediastinum enlarged L.Ns."   # 醫師原文；是否修正文法待確認
-    - key: vessels
-      title: "Vessels"
-      normal: "unremarkable."
-    - key: pleural_spaces
-      title: "Pleural Spaces"
-      normal: "No pleural effusion or thickening."
     - key: heart_great_vessels
       title: "Heart & Great Vessels"
+      group: heart
       normal: "The heart is normal in size. No pericardial effusion."
+    - key: lungs
+      title: "Lungs"
+      group: lung
+      normal: null        # 一定會有結節描述
+    - key: pleural_spaces
+      title: "Pleural Spaces"
+      group: lung
+      normal: "No pleural effusion or thickening."
+    - key: mediastinum
+      title: "Mediastinum"
+      group: mediastinum
+      normal: "Lymph Nodes:no mediastinum enlarged L.Ns."   # 醫師原文；是否修正文法待確認
+    - key: vessels          # 原文接在 Mediastinum 之後，先歸在縱隔
+      title: "Vessels"
+      group: mediastinum
+      normal: "unremarkable."
     - key: bones_soft_tissue
       title: "Bones & Soft Tissue"
+      group: bone
       normal: "No significant osseous lesions or soft tissue masses."
     - key: others
       title: "Others"
+      group: other
       normal: null        # 選填，例如 "liver,spleen,kidneys and pancreas unremarkable."
       optional: true
 

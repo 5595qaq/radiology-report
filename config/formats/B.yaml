@@ -10,18 +10,23 @@ header:
   - title: null
     default: "noncontrast CT of chest"
 
+# Findings 依「心 → 肺 → 縱隔 → 骨 → 其它」排列（醫師 2026/12/22 回覆；初版，段落歸類待醫師確認，見 docs/spec.md）
 findings:
+  - key: heart
+    title: "Heart"
+    group: heart
+    normal: "The heart size is within normal limits for age. No pericardial effusion or abnormal cardiac silhouette is noted."
   - key: lungs_pleura
     title: "Lungs and Pleura"
+    group: lung
     normal: "The lungs are clear with no evidence of nodules, masses, or consolidation in either lung. There are no signs of pleural effusion."
   - key: mediastinum
     title: "Mediastinum"
+    group: mediastinum
     normal: "No evidence of pathological enlargement or lymphadenopathy."
-  - key: heart
-    title: "Heart"
-    normal: "The heart size is within normal limits for age. No pericardial effusion or abnormal cardiac silhouette is noted."
   - key: bone
     title: "Bone Structures"
+    group: bone
     normal: "The visualized portions of the thoracic spine and rib cage are intact. There are no lytic or sclerotic lesions suggestive of osseous metastases."
 
 impression:

@@ -90,11 +90,11 @@ def test_format_a_layout():
         "Other Lung Fields:",
         "No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields.",
         "",
-        "Mediastinum and Hila:",
-        "No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable.",
-        "",
         "Pleura and Chest Wall:",
         "No pleural effusions or pneumothoraces. The chest wall appears intact without masses or deformities.",
+        "",
+        "Mediastinum and Hila:",
+        "No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable.",
         "",
         "Impression:",
         "1. First.",
@@ -165,7 +165,9 @@ def test_missing_header_field_is_error():
 def test_format_d_numbered_sections_and_uppercase_headings():
     text = ok(format="D", fields={"clinical_info": "abnormal GGO over chest CT"},
               sections={"lungs": "a dense nodule in RML size 3.5mm"}, impression=["a dense nodule"])
-    assert "\r\nFINDINGS:\r\n\r\n1.Lungs:\r\na dense nodule in RML size 3.5mm\r\n\r\n2.Mediastinum:\r\n" in text
+    assert "\r\nFINDINGS:\r\n\r\n1.Heart & Great Vessels:\r\n" in text
+    assert "\r\n\r\n2.Lungs:\r\na dense nodule in RML size 3.5mm\r\n\r\n3.Pleural Spaces:\r\n" in text
+    assert "4.Mediastinum:" in text and "5.Vessels:" in text
     assert "6.Bones & Soft Tissue:" in text
     assert "Others" not in text                     # 選填段落沒輸入就不印
     assert "\r\nIMPRESSION:\r\na dense nodule" in text
@@ -180,7 +182,7 @@ def test_format_d_optional_section_numbered_when_entered():
 def test_format_d_without_lungs_warns_and_keeps_heading():
     result = render(ReportInput(format="D", fields={"clinical_info": "x"}, impression=["x"]))
     assert result.text is not None
-    assert "1.Lungs:\r\n\r\n2.Mediastinum:" in result.text
+    assert "2.Lungs:\r\n\r\n3.Pleural Spaces:" in result.text
     assert any("Lungs" in w for w in result.warnings)
 
 
@@ -208,6 +210,90 @@ def test_missing_abnormal_paragraph_warns_for_a_c_e():
         result = render(ReportInput(format=fmt, impression=["x"]))
         assert result.text is not None
         assert result.warnings
+
+
+# ---------- Findings 順序：心 → 肺 → 縱隔 → 骨 → 其它（醫師 2026/12/22 回覆，初版） ----------
+
+GROUP_ORDER = ["heart", "lung", "mediastinum", "bone", "other"]
+
+
+@pytest.mark.parametrize("fmt", ["A", "B", "C", "D"])
+def test_sections_follow_group_order(fmt):
+    groups = [s.group for s in FORMATS[fmt].sections]
+    assert all(g in GROUP_ORDER for g in groups)
+    assert groups == sorted(groups, key=GROUP_ORDER.index)
+
+
+def test_format_b_order():
+    text = ok(format="B", fields={"primary_cancer": "x", "primary_cancer_short": "y"})
+    titles = ["Heart:", "Lungs and Pleura:", "Mediastinum:", "Bone Structures:"]
+    positions = [text.index(f"\r\n{t}\r\n") for t in titles]
+    assert positions == sorted(positions)
+
+
+def test_format_c_other_paragraph_after_bones():
+    text = ok(format="C", paragraphs=[
+        {"title": "Others", "text": "Internal fixation plate in the left clavicle.", "group": "other"},
+        {"title": "Right Upper Lobe", "text": "A GGO."},
+    ], impression=["x"])
+    assert text.index("Right Upper Lobe:") < text.index("Mediastinum ,Hila and Pleura:") \
+        < text.index("Bones and Soft Tissues:") < text.index("Others:\r\nInternal fixation plate")
+
+
+def test_format_a_other_paragraphs_after_mediastinum():
+    text = ok(format="A", fields={"months": "3"}, paragraphs=[
+        {"title": "Right Upper Lobe", "text": "x"},
+        {"title": "Others", "text": "Plate.", "group": "other"},
+    ], impression=["x"])
+    assert text.index("Right Upper Lobe:") < text.index("Other Lung Fields:") \
+        < text.index("Mediastinum and Hila:") < text.index("Others:\r\nPlate.")
+
+
+def test_lung_paragraph_is_default_group():
+    text = ok(format="C", paragraphs=[{"title": "Right Upper Lobe", "text": "x"}], impression=["x"])
+    assert text.index("Right Upper Lobe:") < text.index("Mediastinum ,Hila and Pleura:")
+
+
+@pytest.mark.parametrize("fmt", ["A", "C"])
+def test_other_only_paragraph_still_warns_missing_lung(fmt):
+    """A、C 是肺部病灶追蹤，只有 other: 沒有異常肺葉時仍要提醒。"""
+    result = render(ReportInput(format=fmt, impression=["x"], fields={"months": "3"} if fmt == "A" else {},
+                                paragraphs=[{"title": "Others", "text": "Plate.", "group": "other"}]))
+    assert result.text is not None
+    assert "異常段落尚未輸入" in result.warnings
+
+
+def test_format_e_with_other_group_paragraph_does_not_warn():
+    result = render(ReportInput(format="E", impression=["x"],
+                                paragraphs=[{"title": "Others", "text": "Plate.", "group": "other"}]))
+    assert "異常段落尚未輸入" not in result.warnings
+
+
+def test_format_e_ignores_group_and_keeps_input_order():
+    text = ok(format="E", paragraphs=[{"title": "Others", "text": "o", "group": "other"},
+                                      {"title": "Lungs", "text": "l"}], impression=["x"])
+    assert text.index("Others:") < text.index("Lungs:")
+
+
+def _write_format(tmp_path, sections: str) -> Path:
+    path = tmp_path / "Z.yaml"
+    path.write_text("id: Z\nname: z\nfindings:\n" + sections + "impression:\n  numbered: true\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("sections", [
+    # 沒標 group
+    "  - key: a\n    title: A\n    normal: x\n",
+    # 順序不對：縱隔在心之前
+    "  - key: a\n    title: A\n    group: mediastinum\n    normal: x\n"
+    "  - key: b\n    title: B\n    group: heart\n    normal: x\n",
+    # 段落位置只能是 lung 或 other
+    "  - key: a\n    dynamic: true\n    group: heart\n",
+])
+def test_bad_group_config_fails_to_load(tmp_path, sections):
+    from app.formats import _load
+    with pytest.raises(ValueError):
+        _load(_write_format(tmp_path, sections))
 
 
 # ---------- 輸入錯誤 ----------
