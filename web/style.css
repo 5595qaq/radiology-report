@@ -46,6 +46,9 @@ main[hidden], nav[hidden] { display: none; }
 #phrase-list code { display: inline-block; white-space: pre; }
 #report-fields label { display: block; margin: 0.4rem 0; }
 #report-fields input { width: 100%; box-sizing: border-box; }
+.field-hint { color: #666; font-size: 0.85rem; margin-top: 0.15rem; }
+.field-hint code { font-family: ui-monospace, Consolas, monospace; background: #f3f3f3; padding: 0 0.2rem; }
+.field-usage { margin-left: 1rem; }
 #generate { padding: 0.4rem 1.4rem; font-size: 1rem; }
 #draft-view h3 { font-size: 0.95rem; margin: 0.8rem 0 0.2rem; }
 #draft-view .source { font-weight: normal; color: #666; font-size: 0.85rem; margin-left: 0.4rem; }
