@@ -73,7 +73,8 @@ def test_find_sides(text, letters, sides):
 # ---------- F6 一致性：範例 ----------
 
 EXPECTED = {
-    "report_01": {1},        # Impression 日期 2023/10/18 ≠ Comparison 2023/12/18；16mm、35mm 不在 Findings
+    "report_01": {1, 4},     # Impression 日期 2023/10/18 ≠ Comparison 2023/12/18；16mm、35mm 不在 Findings；
+                             # 4：LLL 結節 response（35mm → 16mm），第 17 行正常句仍寫 No new abnormalities or significant interval changes（人 2026/12/22 同意）
     "report_06": {1, 9},     # Findings 寫 MLL（無效縮寫），Impression 寫 right lower lobe
     "report_08": {3, 4},     # 下葉標題下寫 right middle lung；RLL 描述為 clear 又有 consolidation
     "report_11": {1, 2},     # Findings LLL 4 mm，Impression RUL 6.5 mm（RUL 在右側，Findings 都在左側）
@@ -325,3 +326,105 @@ def test_indented_form_title_is_reported_not_skipped():
     issues = check_report(text)
     assert any(i.kind == "form" for i in issues)
     assert not {1, 2} & f6(issues)      # 勾選表的選項文字不可被當成 Impression
+
+
+# ---------- F6 第 4 項：正常句與異常描述矛盾（醫師輸入模擬測試找到的） ----------
+
+def _conflicts(text: str) -> list:
+    return [i for i in check_report(text) if i.item == 4 and "正常句" in i.message]
+
+
+def _report(findings: str, impression: str = "Nodule.") -> str:
+    return f"Findings:\r\n{findings}\r\n\r\nImpression:\r\n{impression}\r\n"
+
+
+@pytest.mark.parametrize(
+    "normal, abnormal, label",
+    [
+        ("No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable.",
+         "An enlarged subcarinal lymph node measuring 1.5 cm is noted.", "淋巴結"),
+        ("Lymph Nodes:no mediastinum enlarged L.Ns.", "Enlarged right paratracheal LN, 12 mm.", "淋巴結"),
+        ("No pleural effusions or pneumothoraces. The chest wall appears intact.",
+         "A small right pleural effusion is noted.", "肋膜積水"),
+        ("No pleural effusion or pneumothorax is observed.", "Small left pneumothorax.", "氣胸"),
+        ("The heart is normal in size. No pericardial effusion.", "Mild pericardial effusion.", "心包膜積液"),
+        ("The heart size is within normal limits.", "Cardiomegaly is present.", "心臟變大"),
+        ("No acute osseous abnormalities or significant soft tissue findings.",
+         "An osteoblastic lesion is present at the T8 spine.", "骨頭"),
+        ("Comparing with the previous study from 2026/06/18, the post-op changes appear stable. "
+         "No new abnormalities or significant interval changes are observed.",
+         "A new nodule measuring 6 mm is present in the left lower lobe.", "新的或有變化"),
+        ("No new abnormalities or significant interval changes are observed.",
+         "A mass measuring 2.3 cm, which was 1.8 cm, shows progression.", "新的或有變化"),
+        ("No new abnormalities or significant interval changes are observed.",
+         "Tumor 3.2 cm, prev 4.5 cm, partial response after target therapy.", "新的或有變化"),
+    ],
+)
+def test_normal_sentence_contradicting_abnormal_is_flagged(normal, abnormal, label):
+    text = _report(f"Section:\r\n{normal}\r\n\r\nOthers:\r\n{abnormal}")
+    (issue,) = _conflicts(text)
+    assert label in issue.message
+    assert issue.line == 3                   # 指向要刪改的正常句
+    assert issue.kind == "consistency"
+
+
+def test_contradiction_found_from_impression_only():
+    text = _report("Pleura:\r\nNo pleural effusion.", "1. Small right pleural effusion.\r\n2. Nodule.")
+    assert len(_conflicts(text)) == 1
+
+
+@pytest.mark.parametrize(
+    "findings",
+    [
+        "No pleural effusion or pneumothorax.",                               # 只有正常句
+        "Small pleural effusion without pneumothorax.\r\nNo lymphadenopathy.",  # 否定只管後面的詞
+        "No pleural effusion, but a small pericardial effusion.\r\nThe heart is normal in size.",
+        "A GGO in the LUL. There has been no change in the size compared to the previous study.\r\n"
+        "A new nodule in the RUL.",                                            # no change ≠ No new abnormalities
+        "Lymph Nodes:no mediastinum enlarged L.Ns.\r\nNodule in RUL, R/O lymph node.",
+        "Clear lungs. No osseous lesion.\r\nNo new abnormalities or significant interval changes.",
+    ],
+)
+def test_no_false_contradiction(findings):
+    assert _conflicts(_report(findings)) == []
+
+
+def test_contradiction_check_ignores_lung_form():
+    """勾選表的選項（Pleural effusion 等）不是醫師的描述。"""
+    text = read(FORM_SAMPLE)
+    assert _conflicts(text) == []
+
+
+# code review 找到的寫法
+@pytest.mark.parametrize(
+    "findings, impression",
+    [
+        ("No significant interval change of the mediastinal lymphadenopathy.", "Stable mediastinal lymphadenopathy."),
+        ("Osteolytic lesion in T5 without pathologic fracture.", "Osteolytic lesion in T5."),
+        ("Increased RUL nodule, no other new abnormalities.", "RUL nodule."),
+        ("Increased interstitial markings in both lower lobes, stable.\r\n"
+         "No new abnormalities or significant interval changes are observed.", "Interstitial markings."),
+        ("Decreased lung volume of LUL.\r\nNo new abnormalities or significant interval changes.", "Volume loss."),
+    ],
+)
+def test_no_false_contradiction_review_cases(findings, impression):
+    assert _conflicts(_report(findings, impression)) == []
+
+
+@pytest.mark.parametrize(
+    "abnormal",
+    ["Subcarinal LN enlarged, 1.8 cm.", "Mediastinal lymph nodes are enlarged.", "Right hilar lymph node, 1.8 cm."],
+)
+def test_lymph_node_written_after_the_node(abnormal):
+    text = _report(f"Mediastinum:\r\nNo mediastinal or hilar lymphadenopathy.\r\n\r\nOthers:\r\n{abnormal}")
+    assert len(_conflicts(text)) == 1
+
+
+def test_sentence_without_space_after_period():
+    text = _report("Pleura:\r\nNo pleural effusions or pneumothoraces.\r\n\r\nOthers:\r\nNo pneumothorax.Small left pleural effusion.")
+    assert len(_conflicts(text)) == 1
+
+
+def test_lns_abbreviation_still_one_sentence():
+    text = _report("Lymph Nodes:no mediastinum enlarged L.Ns.\r\n\r\nOthers:\r\nEnlarged right paratracheal LN, 12 mm.")
+    assert [i.line for i in _conflicts(text)] == [2]

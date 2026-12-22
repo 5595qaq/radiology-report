@@ -8,7 +8,8 @@ F6 一致性（spec「一致性檢查」1–9）：
  2 Impression 的左右側要在 Findings 出現
  3 Findings 段落標題寫了肺葉或左右側時，內容不可出現其他肺葉或另一側
  4 同一病灶前後描述一致：同一肺葉在 Findings 與 Impression 的判讀類別不同（例如 suspicious meta 與
-   indeterminate）；或同一肺葉在 Findings 中既描述為 clear／unremarkable 又有異常
+   indeterminate）；或同一肺葉在 Findings 中既描述為 clear／unremarkable 又有異常；
+   或格式的正常句寫沒有（No lymphadenopathy、No pleural effusion…），報告別處卻描述了這類異常
  5 勾選表 Location 與 Impression 第一項（最重要的病灶）的肺葉一致；勾了的肺葉要在 Findings 出現
  6 勾了 N1–N3 時，自由文字要有淋巴結描述
  7 M1c 要細分為 M1c1／M1c2（N2 也要細分為 N2a／N2b，規則 6）
@@ -225,6 +226,66 @@ def _check_same_lesion(report: _Report) -> list[Issue]:
     return issues
 
 
+# 正常句與異常描述矛盾：異常常寫在 other: 的 Others 段，格式的正常句照樣印出（醫師輸入模擬測試）
+# (標籤, 異常的寫法, 正常句裡被否定的詞, 正常句的其他寫法)
+_I = re.IGNORECASE
+_LN = r"(?:lymph\s*nodes?|L\.?\s?Ns?\b)"
+_SIZE_WORD = r"[0-9.]+\s*(?:mm|cm)\b"
+_ORGANS = [
+    ("淋巴結",
+     re.compile(rf"\blymphadenopath\w*|\b(?:enlarg\w*|prominent|bulky|necrotic)\s+(?:[\w-]+\s+){{0,3}}{_LN}"
+                rf"|\b{_LN}\s+(?:[\w-]+\s+){{0,2}}(?:enlarge\w*|prominent|bulky|necrotic|metasta\w*)"
+                rf"|\b{_LN}[\s,]*(?:size\s*|measuring\s*)?{_SIZE_WORD}", _I),
+     re.compile(rf"\blymphadenopath\w*|\b{_LN}", _I), None),
+    ("肋膜積水", re.compile(r"\bpleural\s+effusions?", _I), re.compile(r"\bpleural\s+effusions?", _I), None),
+    ("氣胸", re.compile(r"\bpneumothora\w*", _I), re.compile(r"\bpneumothora\w*", _I), None),
+    ("心包膜積液", re.compile(r"\bpericardial\s+effusions?", _I), re.compile(r"\bpericardial\s+effusions?", _I),
+     None),
+    ("心臟變大", re.compile(r"\bcardiomegaly\b|\benlarged\s+heart\b|\bheart\s+is\s+enlarged\b", _I),
+     re.compile(r"\bcardiomegaly\b", _I),
+     re.compile(r"\bheart(?:\s+size)?\s+is\s+(?:normal|within\s+normal)|\bnormal\s+heart\s+size\b", _I)),
+    ("骨頭",
+     re.compile(r"\bosteoblastic\b|\bosteolytic\b|\blytic\s+lesions?|\bsclerotic\s+(?:lesions?|changes?)"
+                r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)", _I),
+     re.compile(r"\b(?:osseous|bone|bony)\b|\bfractures?\b", _I), None),
+    # 只算「和之前比較」的寫法；increased markings、decreased volume 這類描述不算
+    ("新的或有變化",
+     re.compile(rf"\bnew(?:ly)?\b|\bprogress(?:ion|ed)\b|\b(?:increas|decreas)\w*\s+(?:in\s+)?size\b"
+                rf"|\binterval\s+(?:increase|decrease|growth|enlargement|progression)\w*"
+                rf"|\b(?:partial|complete)\s+response\b|\bresponse\s+(?:to|after|comparing)\b"
+                rf"|\bregress(?:ion|ed)\b|\bshr[iu]nk\w*|\bresol(?:ved|ution)\b"
+                rf"|\b(?:prev(?:ious(?:ly)?)?|was|from)\s+{_SIZE_WORD}", _I),
+     re.compile(r"\bnew\s+abnormalit\w*|\binterval\s+changes?", _I), None),
+]
+# 否定的範圍：從否定詞到句末，遇到 but／however／分號為止；「no change of X」只否定 change，X 不算被否定
+_NEGATION = re.compile(r"\b(?:no|not|without|negative\s+for|absence\s+of)\b"
+                       r"(?:(?!\b(?:but|however)\b)[^;])*?(?:\bchanges?\b|(?=\b(?:but|however)\b)|(?=;)|$)", _I)
+# 句點後有空白，或小寫字母／數字的句點後直接接大寫開頭的字（pneumothorax.Small）；L.Ns 不拆
+_PLAIN_SENTENCE = re.compile(r"(?<=[.;])\s+|(?<=[a-z0-9)]\.)(?=[A-Z][a-z])")
+
+
+def _plain_sentences(report: _Report, rows: list[int]) -> list[tuple[int, str]]:
+    return [(i, s) for i in rows for s in _PLAIN_SENTENCE.split(report.lines[i]) if s.strip()]
+
+
+def _check_normal_vs_abnormal(report: _Report) -> list[Issue]:
+    findings = _plain_sentences(report, report.findings_body or report.findings)
+    described = findings + _plain_sentences(report, report.impression)
+    issues = []
+    for label, abnormal, negated, normal in _ORGANS:
+        def is_abnormal(s: str) -> bool:
+            return (not _RULE_OUT.search(s) and not (normal and normal.search(s))
+                    and bool(abnormal.search(_NEGATION.sub(" ", s))))
+
+        # 正常句：否定了這類異常、而且同一句沒有肯定的同類描述（without pathologic fracture 不算正常句）
+        normal_line = next((i for i, s in findings if not is_abnormal(s) and (
+            any(negated.search(m.group()) for m in _NEGATION.finditer(s)) or (normal and normal.search(s)))), None)
+        if normal_line is not None and any(is_abnormal(s) for _, s in described):
+            issues.append(Issue("consistency", f"報告描述了{label}的異常，但這行正常句寫沒有，請確認是否刪改這句",
+                                normal_line + 1, 4))
+    return issues
+
+
 def _as_location(lobes: set[str]) -> set[str]:
     return {"LUL" if lobe == "Lingula" else lobe for lobe in lobes}
 
@@ -312,6 +373,7 @@ def check_report(text: str) -> list[Issue]:
     issues += _check_impression(report)
     issues += _check_headings(report)
     issues += _check_same_lesion(report)
+    issues += _check_normal_vs_abnormal(report)
     if report.form_start is not None:
         issues += _check_form(text, report)
     issues += _check_lobe_abbreviations(report)
