@@ -46,6 +46,8 @@
    > - 結果整理成表（只放統計數字，不放輸出原文），寫入 `docs/decisions.md` 選定的那一列。若正式環境改用 Ollama 以外的伺服器，`CLAUDE.md` 與 docs/spec.md「部署架構」要由人修改。
    >
    > 狀態（2026/12/22）：反向測試工具已完成（`bench/reverse_test.py`，關鍵字 `bench/reverse_keywords.yaml` 由 AI 依範例整理、未經醫師確認；`python -m bench.reverse_test`）。Qwen3-8B 在開發電腦（Docker 容器）跑完第 1、2 項，結果見 `bench/results/reverse-qwen3-8b-20261222.md`：不含 prompt 範例的 17 份中 13 份呼叫 LLM，JSON 13／13 成功、回覆都沒有思考內容（另以不關閉思考模式驗證過計數有效）、LLM 句子 59 句被標示 0 句、漏寫關鍵字與 Impression 漏段皆 0（人工逐句讀過，未見多寫的大小、日期、左右側、肺葉）。尚未做：其他候選模型（需下載）、第 3 項速度與同時請求、推論伺服器比較（需在 Mac mini 上測）。
+   >
+   > 狀態（2026/12/23）：速度測試工具已完成（`bench/speed_test.py`，`python -m bench.speed_test --server ollama --cold`）：第一次請求（含載入模型，只限 Ollama）、同時 1、3、5 個請求的排隊等待／生成／總等待、記憶體峰值（Ollama /api/ps、伺服器 RSS、macOS vm_stat），同時生成數照 `LLM_MAX_CONCURRENT`，結果寫入 `bench/results/speed-…md`（只有統計數字）。在開發電腦試跑過（Docker 的 Ollama，只同時處理 1 個請求）：把 `LLM_MAX_CONCURRENT` 設成 3 時程式內不排隊，但伺服器內部排隊，總等待不變——在 Mac mini 比較時伺服器的同時處理數（`OLLAMA_NUM_PARALLEL`、`llama-server --parallel`）要一起設定。尚未在 Mac mini 上跑。
 
 ## 共通（專案骨架完成後即可做）
 
