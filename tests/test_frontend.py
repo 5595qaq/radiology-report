@@ -254,3 +254,11 @@ def test_report_format_line_accepts_fullwidth_like_backend():
     fmt = report[report.index("function formatOf("):]
     fmt = fmt[:fmt.index("\n  }\n")]
     assert "\\uFF01-\\uFF5E" in fmt and "0xFEE0" in fmt and "\\u3000" in fmt
+
+
+def test_keyword_help_explains_where_differential_ends():
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    help_row = html[html.index("<code>R/O</code>"):]
+    help_row = help_row[:help_row.index("</td>")]
+    for word in ("rule out", "DDx", "D/D", "differential", "分號", "大小", "stable"):
+        assert word in help_row, word

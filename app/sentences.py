@@ -134,7 +134,7 @@ INSTRUCTIONS = """You write parts of a chest CT report draft in English from a r
 Rules:
 1. Use only what the keywords say. Never add a location, side, lobe, segment, size, number, date, comparison (such as stable, new, increased or decreased), diagnosis or finding that is not in the keywords. Do not write normal findings.
 2. Copy every number and unit exactly as written in the keywords (for example 16.3mm becomes 16.3 mm). Do not convert units or round numbers.
-3. "prev" followed by a size is the size on the prior study.
+3. "prev" followed by a size is the size on the prior study. "R/O", "rule out", "DDx", "D/D" or "differential" followed by diagnoses is a differential diagnosis: list all of them together as possibilities (for example "differential diagnosis includes infection, inflammation or metastasis"); never write any of them as suggested, likely or confirmed.
 4. Write the single-letter side abbreviations R, Rt as "right" and L, Lt as "left" (for example L clavicle becomes left clavicle).
 5. Every keyword item must appear in at least one sentence. In "sources", list the ids of the keyword items each sentence is based on.
 6. Write the findings of each id separately, in short sentences, in the style of the examples.

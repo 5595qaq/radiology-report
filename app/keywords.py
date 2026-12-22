@@ -6,7 +6,8 @@
     RUL: ...                異常所在肺葉（縮寫見 config/checks.yaml 的 lobes；可寫多個，如 RML/RLL）
     other: ...              肺以外的發現（可多行）
     rec: ...                建議與追蹤時間
-肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小。
+肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小；`R/O`、`rule out`、`DDx`、`D/D`、`differential`
+後面以逗號接的診斷是一項鑑別診斷，遇到分號、大小、prev 或狀態詞（stable、new…）為止。
 
 解析不了的地方回報第幾行、不猜（例如只有年月的日期、無效的肺葉縮寫）。
 錯誤訊息只寫行號與類別，不回填輸入內容（spec「Log」）；可以附上正確寫法（固定文字）。
@@ -37,6 +38,12 @@ _MONTHS = re.compile(r"(?<![0-9.])([0-9]+(?:\s*(?:-|~|\bto\b)\s*[0-9]+)?)\s*(?:m
 _RANGE_SEP = re.compile(r"\s*(?:-|~|\bto\b)\s*", re.IGNORECASE)
 _PREV = re.compile(r"\bprev\b", re.IGNORECASE)   # 整個字；prevascular 不算
 _ITEM_SEP = re.compile(r"[,，;；]")
+# 鑑別診斷（R/O infection, inflammation or metastasis）：從標記所在的項目起，後面以逗號接的診斷併成一項
+# （拆開後 LLM 會把其中一個寫成 suggested；反向測試 report_09）。遇到分號、大小、prev 或狀態詞
+# （stable、new、increased…、f/u）就結束，這些照舊各自成項
+_DIFFERENTIAL = re.compile(r"(?<![\w/])(?:r/o|rule\s+out|ddx|d/d|differential)(?![\w/])", re.IGNORECASE)
+_STATUS = re.compile(r"\b(?:prev|stable|unchanged|new|increas\w*|decreas\w*|progress\w*|regress\w*|response"
+                     r"|resolv\w*|enlarg\w*|shrink\w*|follow\w*)\b|\bf/u\b", re.IGNORECASE)
 # 全形英數與符號（Ｕ+FF01–FF5E）與全形空白 → 半形。只用在名稱與「格式」「CMP」的值；肺葉、other、rec 的內容照原文
 _HALFWIDTH = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)} | {0x3000: 0x20}
 _LOBE_LIST = "、".join(LOBES.values())
@@ -145,8 +152,31 @@ def parse_keywords(text: str) -> ParsedKeywords:
     )
 
 
+def _split_items(value: str) -> list[str]:
+    items: list[str] = []
+    differential = False                      # 上一項是鑑別診斷，逗號後的診斷接在後面
+    for piece in re.split(r"([,，;；])", value):
+        if piece in (",", "，", ";", "；"):
+            if piece in (";", "；"):
+                differential = False
+            elif differential:
+                items[-1] += piece
+            continue
+        text = piece.strip()
+        if differential and text and not _SIZE.search(text) and not _STATUS.search(text):
+            items[-1] += piece.rstrip()
+            continue
+        if differential:                       # 診斷之後遇到大小、prev 或狀態詞：鑑別診斷結束
+            items[-1] = items[-1].rstrip(",，")
+        differential = bool(_DIFFERENTIAL.search(text))
+        items.append(text)
+    if items and differential:
+        items[-1] = items[-1].rstrip(",，")
+    return [i.strip() for i in items if i.strip()]
+
+
 def _finding(lobes: tuple[str, ...], value: str) -> LobeFinding:
-    items = tuple(i.strip() for i in _ITEM_SEP.split(value) if i.strip())
+    items = tuple(i for i in _split_items(value) if i)
     sizes: list[Size] = []
     prev: list[Size] = []
     for item in items:
