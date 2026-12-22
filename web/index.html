@@ -26,8 +26,12 @@
                 placeholder="格式: A&#10;CMP: 2023/12/18&#10;RUL: post-op thickening + stitches, stable&#10;LLL: part solid nodule 16.3mm, prev 35mm, response&#10;other: internal fixation plate, L clavicle&#10;rec: biopsy or imaging 3m"></textarea>
       <div id="report-fields"></div>
       <div class="row">
+        <label><input type="checkbox" id="attach-lung-form"> 附上肺癌勾選表（取自「肺癌勾選表」分頁的勾選）</label>
+        <button type="button" id="goto-lung">去勾選</button>
+      </div>
+      <div class="row">
         <button type="button" id="generate">產生草稿</button>
-        <button type="button" id="clear-report">全部清除</button>
+        <button type="button" id="clear-report" title="同時清除肺癌勾選表分頁的勾選">全部清除</button>
         <span id="draft-status" role="status"></span>
       </div>
       <p class="hint">Ctrl＋Enter 也可產生。關鍵字與草稿只暫存在這個分頁，關閉即消失。</p>

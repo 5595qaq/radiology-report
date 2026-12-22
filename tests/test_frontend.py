@@ -157,3 +157,30 @@ def test_report_clear_confirms_when_edited():
     code = report_js()
     clear = code[code.index("function clearAll()"):code.index("async function init()")]
     assert "edited" in clear and "window.confirm" in clear
+
+
+def test_report_attach_lung_form_sends_selections_not_text():
+    """勾選表一律由後端依勾選結果產生，前端只送勾選（app.js 的 readForm）。"""
+    code = report_js()
+    assert "lung_form" in code and "readForm()" in code
+    html = client.get("/").text
+    assert 'id="attach-lung-form"' in html
+
+
+def test_report_attach_disabled_in_revise_mode():
+    """修訂分期的勾選表要和原版一起貼，不從自由文字附上。"""
+    code = report_js()
+    assert 'mode === "revise"' in code
+
+
+def test_report_recompose_when_lung_form_changes():
+    code = report_js()
+    assert 'el("form").addEventListener' in code
+
+
+def test_report_clear_also_clears_lung_form():
+    """換下一位病人時，不可把上一位的勾選表附上去：全部清除也清掉勾選表分頁的勾選並取消附上。"""
+    code = report_js()
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert 'el("attach-lung-form").checked = false' in clear
+    assert "fillForm({})" in clear
