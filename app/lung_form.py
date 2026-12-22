@@ -311,6 +311,10 @@ def check(form: LungForm) -> tuple[str, ...]:
 # T0＋M0 在 AJCC 第 9 版沒有總分期：只提醒、照樣產生勾選表，IMP 不印總分期（人 2026/12/22 要求）
 T0_ERROR = "無原發腫瘤證據"   # stage() 的錯誤訊息
 T0_WARNING = "T0（無原發腫瘤證據）在 M0 時無法分期，IMP 未印總分期；請確認是否需要附上肺癌勾選表"
+# stage() 有 M1 時不看 T、N。T0＋M1（找不到原發腫瘤但已有轉移）可能成立：照印 IVA／IVB 並提醒；
+# Tis＋M1 互相矛盾：不產生勾選表（人 2026/12/23 要求，見 docs/decisions.md）
+T0_M1_WARNING = "T0（無原發腫瘤證據）搭配 M1，總分期已依 M1 印出；請確認 T 與 M 的勾選是否正確"
+TIS_M1_ERROR = "Tis 不能搭配 M1，請修正 T 或 M 的勾選"
 
 
 def imp_staging(tnm: str, stage_group: str | None) -> str:
@@ -336,6 +340,9 @@ def generate(form: LungForm) -> FormResult:
     # 有 M1 時 stage() 不看 N，但 IMP 要印出 N：N2 仍須細分
     if tnm.parts[1] == "N2" and SUBDIVIDE["N2"] not in result.errors:
         errors.append(SUBDIVIDE["N2"])
+    has_m1 = tnm.parts[2].startswith("M1")
+    if tnm.parts[0] == "Tis" and has_m1:
+        errors.append(TIS_M1_ERROR)
     stage_errors = [e for e in result.errors if e not in reported]
     if not tnm.parts[2]:
         # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
@@ -347,6 +354,8 @@ def generate(form: LungForm) -> FormResult:
     errors += stage_errors
     if errors:
         return FormResult(text=None, errors=tuple(errors), warnings=warnings)
+    if tnm.parts[0] == "T0" and has_m1:   # 確定會印出總分期才提醒
+        warnings = (*warnings, T0_M1_WARNING)
     return FormResult(text=_render(form, tnm.tnm, result.stage), errors=(), warnings=warnings)
 
 
