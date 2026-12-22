@@ -142,6 +142,7 @@ class LLMClient:
         # vLLM 等的文件習慣寫 http://host:8000/v1，去掉以免變成 /v1/v1/chat/completions
         self.base_url = url.removesuffix("/v1")
         self.model = model or os.environ.get("OLLAMA_MODEL")
+        self.think_replies = 0   # 回覆含思考內容的次數（只計數、不留內容；#13 確認思考模式有關閉）
         if not self.model:
             raise ValueError("未設定 LLM 模型：請設定環境變數 OLLAMA_MODEL")
 
@@ -282,6 +283,9 @@ class LLMClient:
             choice = resp.json()["choices"][0]
             text = choice["message"]["content"]
             finish_reason = choice.get("finish_reason")
+            # 思考內容另外放在 reasoning（Ollama）或 reasoning_content（llama.cpp、vLLM）：只計數、不讀內容
+            if choice["message"].get("reasoning") or choice["message"].get("reasoning_content"):
+                self.think_replies += 1
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             pass
         if finish_reason == "length":
@@ -292,6 +296,7 @@ class LLMClient:
         result = None
         if text.lstrip().startswith("<think>"):
             text = _THINK.sub("", text, count=1)
+            self.think_replies += 1
         try:
             result = json.loads(text)
         except ValueError:

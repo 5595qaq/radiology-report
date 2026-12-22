@@ -449,3 +449,24 @@ def test_leading_think_block_is_removed():
     reply = chat_reply('<think>\nreasoning {"x": 1}\n</think>\n\n{"sentence": "ok"}')
     client = make_client(lambda r: reply)
     assert asyncio.run(client.generate_json("p")) == {"sentence": "ok"}
+
+
+def test_think_blocks_are_counted_without_content():
+    """#13 要確認思考模式真的關閉：客戶端只記刪掉 <think> 的次數，不保留內容。"""
+    replies = iter([chat_reply('<think>x</think>{"a": 1}'), chat_reply('{"a": 2}')])
+    client = make_client(lambda r: next(replies))
+    assert client.think_replies == 0
+    asyncio.run(client.generate_json("p"))
+    asyncio.run(client.generate_json("p"))
+    assert client.think_replies == 1
+
+
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+def test_separate_reasoning_field_is_counted(field):
+    """Ollama 把思考內容放在 message.reasoning（llama.cpp、vLLM 用 reasoning_content），不在 content。"""
+    response = chat_reply('{"a": 1}')
+    data = response.json()
+    data["choices"][0]["message"][field] = "thinking..."
+    client = make_client(lambda r: httpx.Response(200, json=data))
+    assert asyncio.run(client.generate_json("p")) == {"a": 1}
+    assert client.think_replies == 1
