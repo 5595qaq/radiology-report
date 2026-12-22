@@ -566,3 +566,17 @@ def test_drafts_check_error_does_not_break_update(tmp_path, base):
     updater = update.Updater(base, FakeSteps(), drafts_warning=boom)
     updater.install(make_bundle(tmp_path, "1.1.0"))
     assert update.read_state(base)["current"] == "1.1.0"
+
+
+def test_self_test_ignores_allowed_clients(tmp_path, monkeypatch):
+    """env.sh 的 ALLOWED_CLIENTS 不可傳給自我測試，否則測試的請求被拒絕、無法更新。"""
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return type("R", (), {"returncode": 0, "stdout": ""})()
+
+    monkeypatch.setenv("ALLOWED_CLIENTS", "10.0.5.0/24")
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    update.SystemSteps(sys.executable, "http://127.0.0.1:8000/health").self_test(tmp_path)
+    assert seen["env"] is not None and "ALLOWED_CLIENTS" not in seen["env"]

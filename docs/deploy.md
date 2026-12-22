@@ -93,7 +93,16 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    export PORT=8000
    # 啟用 HTTPS 時：
    # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
+   # 只允許這些電腦連線（逗號分隔，可寫單一 IP 或網段）；不設定則全部允許：
+   # export ALLOWED_CLIENTS="10.0.0.23, 10.0.5.0/24"
    ```
+   `ALLOWED_CLIENTS` 的注意事項：
+   - Mac mini 本機（`127.0.0.1`）一律允許；在 Mac mini 上請用 `http://127.0.0.1:8000` 開啟，若用它自己的院內 IP 開啟，也要把那個 IP 加入清單。
+   - 醫師電腦的 IP 要固定（請 IT 在 DHCP 保留），或寫成整個網段（例如 `10.0.5.0/24`）。
+   - 寫錯（例如 `10.0.0.300`、多打一個逗號）時拒絕所有外部連線，`app.log` 會記一行「允許連線的設定有誤」；改好後重啟服務。
+   - 被拒絕的電腦會看到「沒有使用權限」與它自己的 IP，照那個 IP 加入清單即可。log 不記 IP。
+   - 更新程式的健康檢查預設連 `127.0.0.1`，不受影響；若在 `env.sh` 用 `RR_HEALTH_URL` 改成院內 IP 或主機名稱，那個位址也要加入清單，否則更新後健康檢查會被拒絕而還原。
+   - 前面若另外架反向代理（nginx 等），程式看到的是代理的位址，請改在代理限制。
    更新程式的健康檢查會跟著 `PORT` 與 `SSL_CERTFILE` 自動調整。
 5. 設定 launchd：把 `releases/0.1.0/deploy/local.radiology-report.plist` 中的 `USERNAME` 換成帳號名稱，複製到 `~/Library/LaunchAgents/`，然後
    ```
@@ -129,6 +138,7 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 - 伺服器訊息：`~/radiology-report/logs/server.log`（uvicorn 啟動與意外的 stderr）
 - 手動重啟：`launchctl kickstart -k gui/$(id -u)/local.radiology-report`
 - 「另一個視窗正在更新」但其實沒有：刪除 `~/radiology-report/.update.lock`
+- 醫師電腦顯示「這台電腦沒有使用權限」：把畫面上顯示的 IP 加到 `env.sh` 的 `ALLOWED_CLIENTS`，再手動重啟。若所有電腦都被拒絕，看 `app.log` 是否有「允許連線的設定有誤」。
 - 「更新包與這台電腦不符」：Mac mini 的 CPU（Apple Silicon／Intel）或 Python 版本與更新包不同，請開發者產生對應的更新包。
 
 ## 遠端協助
