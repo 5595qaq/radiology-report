@@ -2,7 +2,7 @@
 
 在 Mac mini 上執行（需要 LLM；不在 pytest 內，CI 不跑），環境變數與正式環境相同：
     cd ~/radiology-report/releases/<版本> && source ~/radiology-report/env.sh
-    .venv/bin/python -m bench.speed_test --server ollama --cold
+    .venv/bin/python -m bench.speed_test --server ollama --server-parallel 1 --cold
 
 - 送出的 prompt 由 bench/reverse_keywords.yaml 的去識別化範例產生（不含 prompt 範例 report_03、06、09），
   和網頁產生草稿時送給 LLM 的內容相同。結果只放統計數字，不放 prompt 與輸出。
@@ -29,7 +29,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -186,14 +186,28 @@ def _mb(v) -> str:
     return "—" if v is None else str(v)
 
 
+def cold_text(cold: float | None, ok: bool = True) -> str:
+    if cold is None:
+        return "未測"
+    return f"{cold} 秒" if ok else f"失敗（{cold} 秒時逾時或出錯，可調高 LLM_REQUEST_TIMEOUT 後重測）"
+
+
+def result_name(model: str, server: str, parallel: int, server_parallel: int | None, now: datetime) -> str:
+    """結果檔名：同一天換伺服器設定重測不會互相覆蓋（code review）。"""
+    sp = f"-sp{server_parallel}" if server_parallel else ""
+    return re.sub(r"[^A-Za-z0-9.-]+", "-", f"speed-{model}-{server}-p{parallel}{sp}-{now:%Y%m%d-%H%M%S}") + ".md"
+
+
 def summarize(model: str, server: str, parallel: int, cold: float | None, levels: dict[int, tuple[dict, dict]],
-              info: dict, think: int) -> str:
+              info: dict, think: int, cold_ok: bool = True, server_parallel: int | None = None) -> str:
     lines = [f"# 速度測試：{model}（{server}）", "",
              f"- 日期：{date.today():%Y/%m/%d}",
              *(f"- {k}：{v}" for k, v in info.items()),
              f"- 同時生成數（LLM_MAX_CONCURRENT）：{parallel}；超過的請求排隊",
+             f"- 伺服器的同時處理數（OLLAMA_NUM_PARALLEL、llama-server --parallel）："
+             f"{server_parallel if server_parallel else '未填（用 --server-parallel 記錄）'}",
              f"- 回覆含思考內容：{think} 次（應為 0）",
-             f"- 第一次請求（含載入模型）：{'未測' if cold is None else f'{cold} 秒'}",
+             f"- 第一次請求（含載入模型）：{cold_text(cold, cold_ok)}",
              "- 只放統計數字，不放 prompt 與輸出；prompt 來自 `bench/reverse_keywords.yaml`（不含 prompt 範例）",
              "- 秒數：排隊等待＝送出到開始生成；生成＝開始到完成；總等待＝醫師按下產生到看到句子（不含網頁輪詢的 1–2 秒）",
              "",
@@ -232,7 +246,7 @@ async def _main(args: argparse.Namespace) -> None:
     proc = args.proc or PROC_NAMES.get(args.server, args.server)
     is_ollama = args.server == "ollama"
 
-    cold = None
+    cold, cold_ok = None, True
     if args.cold:
         if not is_ollama:
             print("--cold 只支援 Ollama（llama-server 啟動時就載入模型），略過", flush=True)
@@ -240,10 +254,10 @@ async def _main(args: argparse.Namespace) -> None:
             await unload_ollama(client.base_url, client.model)
             await asyncio.sleep(2)
             rows = await run_level(client, prompts[:1], 1, 1, 1)
-            cold = round(rows[0]["total"], 1)
-            print(f"第一次請求（含載入模型）：{cold} 秒 ok={rows[0]['ok']}", flush=True)
-    if cold is None:
-        await run_level(client, prompts[:1], 1, 1, 1)   # 暖機，不計入
+            cold, cold_ok = round(rows[0]["total"], 1), rows[0]["ok"]
+            print(f"第一次請求（含載入模型）：{cold_text(cold, cold_ok)}", flush=True)
+    if cold is None or not cold_ok:
+        await run_level(client, prompts[:1], 1, 1, 1)   # 暖機，不計入（第一次失敗時模型可能還沒載入完）
 
     levels: dict[int, tuple[dict, dict]] = {}
     for c in args.levels:
@@ -256,9 +270,9 @@ async def _main(args: argparse.Namespace) -> None:
         print(f"同時 {c}：成功 {s['ok']}/{s['n']}，總等待平均 {s['total_mean']} 秒、最長 {s['total_max']} 秒",
               flush=True)
 
-    report = summarize(client.model, args.server, parallel, cold, levels, machine_info(client), client.think_replies)
-    name = re.sub(r"[^A-Za-z0-9.-]+", "-", f"{client.model}-{args.server}-p{parallel}")
-    out = args.out or RESULTS / f"speed-{name}-{date.today():%Y%m%d}.md"
+    report = summarize(client.model, args.server, parallel, cold, levels, machine_info(client), client.think_replies,
+                       cold_ok, args.server_parallel)
+    out = args.out or RESULTS / result_name(client.model, args.server, parallel, args.server_parallel, datetime.now())
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(report, encoding="utf-8", newline="\n")
     print(report)
@@ -278,6 +292,8 @@ if __name__ == "__main__":
     parser.add_argument("--cold", action="store_true", help="先卸載模型，量第一次請求含載入的時間（只限 Ollama）")
     parser.add_argument("--levels", type=_levels, default=DEFAULT_LEVELS, help="同時請求數，預設 1,3,5")
     parser.add_argument("--rounds", type=int, default=DEFAULT_ROUNDS, help="每種同時請求數跑幾輪，預設 3")
+    parser.add_argument("--server-parallel", type=int,
+                        help="伺服器的同時處理數（OLLAMA_NUM_PARALLEL、llama-server --parallel），寫進結果與檔名")
     parser.add_argument("--proc", help="量 RSS 的行程名稱（預設 ollama 或 llama-server）")
     parser.add_argument("--out", type=Path)
     asyncio.run(_main(parser.parse_args()))

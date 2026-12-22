@@ -7,8 +7,10 @@ import httpx
 import pytest
 
 from app.llm import LLMError
+from datetime import datetime
+
 from bench.speed_test import (
-    level_stats, load_prompts, ollama_model_mb, proc_rss_mb, run_level, summarize, unload_ollama, vm_used_mb,
+    cold_text, result_name, level_stats, load_prompts, ollama_model_mb, proc_rss_mb, run_level, summarize, unload_ollama, vm_used_mb,
 )
 
 SENTINEL = "SENTINEL_1234"
@@ -131,3 +133,21 @@ def test_summary_has_numbers_only():
                        info={"machine": "arm64"}, think=0)
     assert "12.3" in report and "| 1 |" in report and "6000" in report
     assert SENTINEL not in report and "Rules:" not in report
+
+
+# code review
+def test_failed_cold_request_is_reported_as_failure():
+    rows = [{"wait": 0, "gen": 5, "total": 5, "ok": True, "round": 0}]
+    report = summarize(model="m", server="ollama", parallel=1, cold=60.0, levels={1: (level_stats(rows), {})},
+                       info={}, think=0, cold_ok=False, server_parallel=4)
+    assert "失敗" in report and "LLM_REQUEST_TIMEOUT" in report
+    assert "同時處理數" in report and "：4" in report
+    assert cold_text(None) == "未測" and cold_text(8.9) == "8.9 秒"
+
+
+def test_result_names_differ_by_server_setting_and_time():
+    now = datetime(2026, 12, 23, 10, 0, 0)
+    a = result_name("qwen3:8b", "ollama", 4, 1, now)
+    b = result_name("qwen3:8b", "ollama", 4, 4, now)
+    c = result_name("qwen3:8b", "ollama", 4, 4, datetime(2026, 12, 23, 10, 5, 0))
+    assert len({a, b, c}) == 3 and a.endswith(".md") and ":" not in a
