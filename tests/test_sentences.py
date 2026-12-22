@@ -673,7 +673,12 @@ def test_prompt_lists_c_r_o_and_forbids_rule_out_wording():
 
 @pytest.mark.parametrize("line, warned", [
     ("RML: nodule 8mm, R/O meta; LUL: 3mm nodule", True),        # 模擬 R3
-    ("RLL: nodule 5mm, near the right middle lobe", True),
+    ("RML: nodule 8mm; LUL 3mm nodule", True),
+    ("RML: nodule 8mm, RLL/LLL: GGO 3mm", True),
+    # code review：順帶提到的肺葉不算
+    ("RLL: nodule 5mm, near the right middle lobe", False),
+    ("RML: compensatory hyperinflation, s/p RUL lobectomy", False),
+    ("LLL: nodule abutting left upper lobe fissure", False),
     ("LUL: nodule 5mm in the lingula", False),                   # Lingula 屬於 LUL
     ("RUL/RML: multiple nodules", False),
     ("RUL: nodule 5mm", False),

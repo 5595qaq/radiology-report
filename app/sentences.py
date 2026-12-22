@@ -22,7 +22,7 @@ from typing import Literal, Protocol
 import yaml
 
 from app.anatomy import allowed_sides, find_lobes, find_sides
-from app.keywords import ParsedKeywords
+from app.keywords import LOBES, ParsedKeywords
 from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
 from app.phrases import LOBE_NAMES, PhraseResult, apply_phrases
 
@@ -564,15 +564,26 @@ def plan_sentences(parsed: ParsedKeywords) -> SentencePlan:
     return SentencePlan(parsed, phrases, units, prompt, warnings)
 
 
+# 項目開頭就是肺葉縮寫（「LUL: 3mm nodule」「LUL 3mm nodule」），表示這是另一個肺葉的發現
+_LEADING_LOBES = re.compile(r"\s*([A-Za-z]+(?:\s*/\s*[A-Za-z]+)*)\b")
+
+
 def _other_lobe_warnings(parsed: ParsedKeywords) -> tuple[str, ...]:
-    """肺葉那一行的內容又寫了別的肺葉（模擬 R3：RML: …; LUL: 3mm nodule），句子會放進錯的段落，
-    逐句比對也因為關鍵字有寫而不標示。只提醒，不擋。Lingula 屬於 LUL，互相不算。"""
+    """肺葉那一行的某一項以別的肺葉開頭（模擬 R3：RML: …; LUL: 3mm nodule），句子會放進錯的段落，
+    逐句比對也因為關鍵字有寫而不標示。只提醒，不擋。只看項目開頭：s/p RUL lobectomy、abutting the left upper
+    lobe 這類順帶提到的肺葉不算（code review）。Lingula 屬於 LUL，互相不算。"""
     warnings = []
     for f in parsed.findings:
         own = set(f.lobes)
         if own & {"LUL", "Lingula"}:
             own |= {"LUL", "Lingula"}
-        extra = sorted(find_lobes(" ".join(f.items)) - own)
+        extra: set[str] = set()
+        for item in f.items:
+            m = _LEADING_LOBES.match(item)
+            tokens = re.split(r"\s*/\s*", m.group(1)) if m else []
+            if tokens and all(t.lower() in LOBES for t in tokens):
+                extra |= {LOBES[t.lower()] for t in tokens} - own
+        extra = sorted(extra)
         if extra:
             warnings.append(f"「{'/'.join(f.lobes)}」那一行寫了其他肺葉（{'、'.join(extra)}），不同肺葉請分開寫一行")
     return tuple(warnings)
