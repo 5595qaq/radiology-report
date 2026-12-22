@@ -500,3 +500,101 @@ def test_prompt_keeps_differential_as_possibilities():
     prompt = llm.prompts[0]
     assert '"R/O infection, inflammation or metastasis"' in prompt
     assert "differential" in prompt.lower() and "R/O" in prompt
+
+
+# ---------- 判讀語氣（反向測試 report_08：pneumonia 寫成 Pneumonia is suspected） ----------
+
+from app.sentences import HEDGE_ADDED, HEDGE_DROPPED   # noqa: E402
+
+
+def _lobe(keywords: str, sentences: list[str], impression: str, lobe: str = "RLL"):
+    text = f"格式: E\n{lobe}: {keywords}\n"
+    n = len(parse_keywords(text).findings[0].items)
+    src = [f"F1.{i}" for i in range(1, n + 1)]
+    llm = FakeLLM(reply({"F1": [(s, src) for s in sentences]}, [(impression, src)]))
+    result = run(text, llm)
+    return [s.issues for s in result.paragraphs[0].sentences], result.impression[0].issues
+
+
+def test_added_hedge_is_flagged():
+    findings, imp = _lobe("consolidation, pneumonia",
+                          ["Consolidation is present in the right lower lobe.", "Pneumonia is suspected."],
+                          "Consolidation in the right lower lobe, suspicious for pneumonia.")
+    assert HEDGE_ADDED in findings[1] and HEDGE_ADDED not in findings[0]
+    assert HEDGE_ADDED in imp
+
+
+def test_dropped_hedge_is_flagged():
+    findings, imp = _lobe("consolidation, likely pneumonia",
+                          ["Consolidation is present in the right lower lobe.", "This represents pneumonia."],
+                          "Pneumonia in the right lower lobe.")
+    assert HEDGE_DROPPED in findings[-1]
+    assert HEDGE_DROPPED in imp
+
+
+@pytest.mark.parametrize("keywords, sentence, imp", [
+    ("nodule 6mm, suspicious meta", "A 6 mm nodule is suspicious for metastasis.", "Nodule, 6 mm, suspicious for metastasis."),
+    ("nodule 6mm, likely meta", "A 6 mm nodule, probably metastasis.", "Nodule, 6 mm, possible metastasis."),
+    ("cavity 5cm, R/O infection, inflammation or metastasis",
+     "A 5 cm cavity. Differential diagnosis includes infection, inflammation or metastasis.",
+     "Cavity, 5 cm; differential diagnosis includes infection, inflammation or metastasis."),
+    ("nodule 4mm, indeterminate", "A 4 mm indeterminate nodule.", "Indeterminate nodule, 4 mm."),
+    ("consolidation, pneumonia", "Consolidation with pneumonia.", "Pneumonia with consolidation."),
+    ("結節 5mm，疑似發炎", "A 5 mm nodule, suspected inflammation.", "Nodule, 5 mm, suspected inflammation."),
+])
+def test_same_certainty_is_not_flagged(keywords, sentence, imp):
+    findings, imp_issues = _lobe(keywords, [sentence], imp)
+    assert not any(HEDGE_ADDED in f or HEDGE_DROPPED in f for f in findings)
+    assert HEDGE_ADDED not in imp_issues and HEDGE_DROPPED not in imp_issues
+
+
+def test_question_mark_in_keyword_counts_as_hedge():
+    text = "格式: E\nother: osteoblastic lesion at T8, bone meta?\n"
+    llm = FakeLLM(reply({"O1": [("An osteoblastic lesion at T8, with a question of bone metastasis.", ["O1.1"])]},
+                        [("Osteoblastic lesion at T8, possible bone metastasis.", ["O1.1"])]))
+    result = run(text, llm)
+    assert not any(i in (HEDGE_ADDED, HEDGE_DROPPED) for p in result.paragraphs for s in p.sentences for i in s.issues)
+    assert not any(i in (HEDGE_ADDED, HEDGE_DROPPED) for i in result.impression[0].issues)
+
+
+# code review：相反的判讀、逐項比對、全形問號、縮寫
+def _items_run(keywords: str, findings: list[tuple[str, list[str]]], impression: list[tuple[str, list[str]]]):
+    llm = FakeLLM(reply({"F1": findings}, impression))
+    result = run(f"格式: E\nRLL: {keywords}\n", llm)
+    return [s.issues for s in result.paragraphs[0].sentences], [i.issues for i in result.impression]
+
+
+def test_reversed_judgement_is_flagged():
+    findings, imp = _items_run("nodule 6mm, malignancy unlikely",
+                               [("A 6 mm nodule, likely malignant.", ["F1.1", "F1.2"])],
+                               [("Nodule, 6 mm, likely malignant.", ["F1.1", "F1.2"])])
+    assert HEDGE_ADDED in findings[0] and HEDGE_DROPPED in findings[0]
+    assert HEDGE_ADDED in imp[0] and HEDGE_DROPPED in imp[0]
+
+
+def test_unlikely_kept_is_not_flagged():
+    findings, imp = _items_run("nodule 6mm, malignancy unlikely",
+                               [("A 6 mm nodule; malignancy is unlikely.", ["F1.1", "F1.2"])],
+                               [("Nodule, 6 mm, malignancy unlikely.", ["F1.1", "F1.2"])])
+    assert findings == [()] and imp == [()]
+
+
+def test_certainty_is_compared_per_cited_item():
+    """一段有 likely meta 與 GGO：meta 寫成肯定、GGO 加了 suspicious，兩句都要標示。"""
+    findings, _ = _items_run("nodule 6mm, likely meta, GGO 5mm",
+                             [("A 6 mm metastatic nodule.", ["F1.1", "F1.2"]),
+                              ("A 5 mm GGO, suspicious for inflammation.", ["F1.3"])],
+                             [("Nodule 6 mm, likely metastasis; GGO 5 mm.", ["F1.1", "F1.2", "F1.3"])])
+    assert HEDGE_DROPPED in findings[0]
+    assert HEDGE_ADDED in findings[1]
+
+
+@pytest.mark.parametrize("keywords, sentence", [
+    ("osteoblastic lesion, bone meta？", "An osteoblastic lesion, possible bone metastasis."),
+    ("GGO 8mm, s/o inflammation", "An 8 mm GGO suggestive of inflammation."),
+    ("consolidation, infection vs inflammation", "Consolidation; differential diagnosis includes infection or inflammation."),
+    ("nodule, c/r/o meta", "A nodule; metastasis cannot be excluded."),
+])
+def test_fullwidth_question_and_abbreviations_are_hedges(keywords, sentence):
+    findings, imp = _items_run(keywords, [(sentence, ["F1.1", "F1.2"])], [(sentence, ["F1.1", "F1.2"])])
+    assert HEDGE_ADDED not in findings[0] and HEDGE_DROPPED not in findings[0]
