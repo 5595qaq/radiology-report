@@ -33,6 +33,14 @@ for _fmt, _keys in _REQUIRED.items():
         if _text is None or set(re.findall(r"{(\w+)}", _text)) != _fields:
             raise ValueError(f"config/formats/{_fmt}.yaml 的 phrases.{_key} 與程式預期的欄位不符")
 
+# 畫面上告訴醫師「這樣寫會套用常見句型」的寫法，連同前提條件的那幾行（A、C 需有 CMP；D 需有肺葉病灶）。
+# 測試逐一確認只寫這幾行就真的會套用（tests/test_phrases.py）。
+PHRASE_EXAMPLES: dict[str, tuple[str, ...]] = {
+    "A": ("CMP: 2023/12/18\nRUL: post-op thickening + stitches, stable",),
+    "C": ("CMP: 2023/12/18\nLUL: GGO 4 mm, stable",),
+    "D": ("RML: dense nodule 3.5mm\nrec: follow up 12m",),
+}
+
 _I = re.IGNORECASE
 _STABLE = re.compile(r"stable", _I)
 _GGO = re.compile(r"(?:ggo|ground[- ]glass opacity)\s*[0-9.]+\s*mm|[0-9.]+\s*mm\s*(?:ggo|ground[- ]glass opacity)", _I)

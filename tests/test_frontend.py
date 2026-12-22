@@ -97,7 +97,7 @@ def test_report_page_loads_after_app_js():
 
 def test_report_page_uses_the_api():
     code = report_js()
-    for path in ("/api/drafts", "/api/drafts/", "/api/report/compose", "/api/report/check", "/api/report/fields"):
+    for path in ("/api/drafts", "/api/drafts/", "/api/report/compose", "/api/report/check", "/api/report/options"):
         assert f'"{path}' in code or f"`{path}" in code, path
 
 
@@ -150,7 +150,7 @@ def test_report_listeners_before_fields_fetch():
     """欄位清單還沒載入時，輸入與按鈕也要能用。"""
     code = report_js()
     init = code[code.index("async function init()"):]
-    assert init.index('addEventListener("click", generate)') < init.index('request("/api/report/fields")')
+    assert init.index('addEventListener("click", generate)') < init.index('request("/api/report/options")')
 
 
 def test_report_clear_confirms_when_edited():
@@ -200,3 +200,30 @@ def test_report_apply_rechecks_copy():
     code = report_js()
     set_report = code[code.index("function setReport("):code.index("function resetReport()")]
     assert "updateCopy()" in set_report
+
+
+def test_report_format_picker_and_help_always_visible():
+    """格式用名稱選（A–E 看不出是哪一種）；關鍵字寫法一直看得到（不只放在 placeholder，打字就消失）。"""
+    html = client.get("/").text
+    assert 'id="format-picker"' in html
+    assert 'id="keyword-help"' in html and 'id="insert-example"' in html
+    code = report_js()
+    assert "function pickFormat(" in code and "function syncPicker(" in code
+
+
+def test_report_pick_format_rewrites_existing_format_line():
+    """點選格式時改寫已有的「格式:」那一行，沒有才加在最前面（不會出現兩行格式）。"""
+    code = report_js()
+    pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
+    assert "FORMAT_LINE" in pick and "replace(FORMAT_LINE" in pick
+
+
+def test_report_picker_review_fixes():
+    """code review：清除後同步格式選項；不搶焦點（鍵盤切換）；刪掉多出來的格式行；與後端一樣只看同一行；載入失敗停用範例。"""
+    code = report_js()
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "syncPicker()" in clear
+    pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
+    assert ".focus()" not in pick and "FORMAT_LINES" in pick
+    assert "[ \\t]*([A-Ea-e])" in code
+    assert 'el("insert-example").disabled = true' in code

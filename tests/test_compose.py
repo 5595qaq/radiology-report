@@ -38,10 +38,37 @@ def test_input_fields_exclude_those_from_keywords():
     assert input_fields("E") == []
 
 
-def test_api_fields_have_labels():
-    body = client.get("/api/report/fields").json()
-    assert [f["name"] for f in body["A"]] == ["stable_items"]
-    assert all(f["label"] for fs in body.values() for f in fs)
+def test_api_options_formats_fields_and_lobes():
+    """畫面用：格式名稱（取自設定檔）、要另外填的欄位、範例、常見句型寫法、肺葉縮寫。"""
+    from app.formats import FORMATS
+    body = client.get("/api/report/options").json()
+    assert [f["id"] for f in body["formats"]] == ["A", "B", "C", "D", "E"]
+    for f in body["formats"]:
+        assert f["name"] == FORMATS[f["id"]].name
+        assert f["example"]
+    a = body["formats"][0]
+    assert [x["name"] for x in a["fields"]] == ["stable_items"] and a["fields"][0]["label"]
+    assert any("post-op thickening + stitches, stable" in p for p in a["phrases"])
+    assert {x["abbr"] for x in body["lobes"]} >= {"RUL", "RML", "RLL", "LUL", "LLL"}
+    assert all(x["name"] for x in body["lobes"])
+
+
+@pytest.mark.parametrize("fmt", ["A", "B", "C", "D", "E"])
+def test_format_example_parses_and_composes(fmt):
+    """「插入範例」的內容：關鍵字解析沒有錯誤，填好欄位後可以組合出報告。"""
+    from app.compose import FORMAT_EXAMPLES
+    from app.keywords import parse_keywords
+    from app.sentences import assemble, plan_sentences
+    keywords = f"格式: {fmt}\n{FORMAT_EXAMPLES[fmt]}\n"
+    parsed = parse_keywords(keywords)
+    assert parsed.errors == ()
+    draft = assemble(plan_sentences(parsed), None)
+    fields = {n: "x" for n in input_fields(fmt)}
+    result = run(keywords, fields=fields,
+                 paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source,
+                              "text": " ".join(s.text for s in p.sentences)} for p in draft.paragraphs],
+                 impression=[i.text for i in draft.impression] or ["x"], recommendation=draft.recommendation)
+    assert result.errors == (), result.errors
 
 
 # ---------- 格式 A、C：段落位置 ----------

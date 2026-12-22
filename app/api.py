@@ -19,8 +19,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.checks import MAX_CHARS, char_count
-from app.compose import FIELD_LABELS, ComposeRequest, compose, input_fields
-from app.formats import FORMATS, ReportInput, render
+from app.compose import ComposeRequest, compose, options as report_screen_options
+from app.formats import ReportInput, render
 from app.keywords import parse_keywords
 from app.llm import DEFAULT_QUEUE_TIMEOUT, LLMClient, MisconfiguredClient
 from app.report_checks import check_report
@@ -144,10 +144,10 @@ def report(data: ReportInput) -> dict:
     }
 
 
-@router.get("/report/fields")
-def report_fields() -> dict:
-    """各格式要另外填的欄位（關鍵字沒有涵蓋的，例如 B 的原發癌）。"""
-    return {f: [{"name": n, "label": FIELD_LABELS[n]} for n in input_fields(f)] for f in FORMATS}
+@router.get("/report/options")
+def report_options() -> dict:
+    """自由文字報告畫面用：格式名稱、要另外填的欄位、範例、常見句型寫法、肺葉縮寫。"""
+    return report_screen_options()
 
 
 @router.post("/report/compose")

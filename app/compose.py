@@ -32,6 +32,17 @@ FIELD_LABELS = {
     "clinical_info": "CLINICAL INFORMATION",
     "stable_items": "Comparison 中穩定的項目",
 }
+# 畫面「插入範例」的關鍵字（不含「格式:」那一行）；不是醫師原文，只示範寫法。
+# 測試確認每個範例解析沒有錯誤、可以組合出報告（tests/test_compose.py）。
+FORMAT_EXAMPLES = {
+    "A": "CMP: 2023/12/18\nRUL: post-op thickening + stitches, stable\n"
+         "LLL: part solid nodule 16.3mm, prev 35mm, response\nother: internal fixation plate, L clavicle\nrec: f/u 3m",
+    "B": "RUL: nodule 5mm, likely meta\nrec: chest CT f/u 3m",
+    "C": "CMP: 2023/12/18\nLUL: GGO 4 mm, stable",
+    "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
+    "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification",
+}
+
 # 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
 _FROM_KEYWORDS = {"cmp_date", "months"}
 
@@ -76,6 +87,18 @@ def input_fields(format_id: str) -> list[str]:
 
 
 _MESSAGE_LABELS = {**FIELD_LABELS, "cmp_date": "CMP", "months": "rec 的追蹤月數"}
+
+
+def options() -> dict:
+    """畫面用：各格式的名稱（設定檔原文）、要另外填的欄位、範例、常見句型寫法，以及肺葉縮寫。"""
+    from app.phrases import LOBE_NAMES, PHRASE_EXAMPLES   # phrases 依賴 formats，放在函式內避免循環匯入
+    return {
+        "formats": [{"id": f, "name": FORMATS[f].name,
+                     "fields": [{"name": n, "label": FIELD_LABELS[n]} for n in input_fields(f)],
+                     "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
+                    for f in sorted(FORMATS)],
+        "lobes": [{"abbr": k, "name": v} for k, v in LOBE_NAMES.items()],
+    }
 
 
 def _label(message: str) -> str:
