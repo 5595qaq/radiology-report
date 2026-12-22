@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.lung_form import OPTIONS, LungForm, form_tnm, generate
+from app.lung_form import OPTIONS, T0_WARNING, LungForm, form_tnm, generate
 from app.lung_form import _render as render
 from app.staging import stage
 
@@ -116,7 +116,9 @@ def test_imp_sentence(kw, sentence):
     (dict(n={"N0"}, m={"M1a"}), ("T 未勾選",)),               # M1 不看 T，但 IMP 要寫出 T
     (dict(t={"T1a"}, m={"M1b"}), ("N 未勾選",)),
     (dict(t={"T1a"}, n={"N0"}), ("M 未勾選",)),
-    (dict(t={"T0"}, n={"N0"}, m={"M0"}), ("無原發腫瘤證據",)),
+    # T0 搭配 N 的其他錯誤：照報（T0 本身只提醒，見下方 test_t0_m0_outputs_form_with_warning）
+    (dict(t={"T0"}, n={"N2"}, m={"M0"}), ("N2 需細分為 N2a 或 N2b",)),
+    (dict(t={"T0"}, n={"NX"}, m={"M0"}), ("N 無法評估",)),
     (dict(t={"Tx"}, n={"N1"}, m={"M0"}), ("T 無法評估",)),
     (dict(t={"T1a"}, n={"NX"}, m={"M0"}), ("N 無法評估",)),
     (dict(t={"Tis"}, n={"N1"}, m={"M0"}), ("Tis 只能搭配 N0、M0",)),
@@ -142,6 +144,34 @@ def test_errors(kw, errors):
     assert result.errors == errors
 
 
+# ---------- T0＋M0：照樣產生，只提醒（人 2026/12/22 要求：只做檢查，不強制不輸出） ----------
+
+@pytest.mark.parametrize("n", ["N0", "N1", "N2a", "N2b", "N3"])
+def test_t0_m0_outputs_form_with_warning(n):
+    """AJCC 第 9 版 T0＋M0 沒有總分期：勾選表照樣產生，IMP 只印 T／N／M、不印總分期（不猜），並提醒。"""
+    result = generate(form(t={"T0"}, n={n}, m={"M0"}))
+    assert result.errors == ()
+    assert result.text is not None
+    assert last_line(result.text) == f"{IMP_PREFIX}T0{n}M0 (AJCC 9th edition)."
+    assert T0_WARNING in result.warnings
+    assert "■T0:" in result.text
+
+
+def test_t0_with_m1_still_staged_without_warning():
+    result = generate(form(t={"T0"}, n={"N1"}, m={"M1a"}))
+    assert last_line(result.text) == f"{IMP_PREFIX}T0N1M1a, stage IVA (AJCC 9th edition)."
+    assert T0_WARNING not in result.warnings
+
+
+def test_t0_m0_api_returns_text_and_warning():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    body = TestClient(app).post("/api/lung-form", json={
+        "imaging_date": "2026/09/30", "t": ["T0"], "n": ["N1"], "m": ["M0"]}).json()
+    assert body["errors"] == [] and body["text"]
+    assert T0_WARNING in body["warnings"]
+
+
 # ---------- 與 F5 分期一致 ----------
 
 _T = [v for f, v, _ in OPTIONS if f == "t"]
@@ -157,12 +187,17 @@ def test_every_single_choice_agrees_with_stage(t, n, m):
     expected = stage(*tnm.parts)
     if n == "N2":  # IMP 要印出 N，所以有 M1 時（stage() 不看 N）N2 也要細分
         assert result.text is None
-        assert set(result.errors) == set(expected.errors) | {"N2 需細分為 N2a 或 N2b"}
+        # T0 的「無原發腫瘤證據」只提醒、不列為錯誤
+        assert set(result.errors) == (set(expected.errors) - {"無原發腫瘤證據"}) | {"N2 需細分為 N2a 或 N2b"}
         assert len(result.errors) == len(set(result.errors))
+        return
+    if expected.errors == ("無原發腫瘤證據",):   # T0＋M0：照樣產生、只提醒
+        assert result.errors == () and T0_WARNING in result.warnings
+        assert last_line(result.text) == f"{IMP_PREFIX}{tnm.tnm} (AJCC 9th edition)."
         return
     if not expected.ok:
         assert result.text is None
-        assert result.errors == expected.errors
+        assert result.errors == tuple(e for e in expected.errors if e != "無原發腫瘤證據")
         return
     assert result.errors == ()
     match = re.fullmatch(re.escape(IMP_PREFIX) + r"(\S+), (?:stage (\S+)|occult carcinoma) \(AJCC 9th edition\)\.",

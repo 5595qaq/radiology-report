@@ -184,6 +184,7 @@ rec: biopsy or imaging 3m
 - 再次修訂（貼回的內容已有修訂版＋原版）怎麼處理：目前拒收，請醫師只貼要修訂的那一份
 - IMP 加總分期的實際句型
 - IMP 句型的特殊情況：TX N0 M0（Occult carcinoma）目前印 `TXN0M0, occult carcinoma`；Tis 印 `TisN0M0, stage 0`；IMP 的 T 用 AJCC 寫法 `TX`（模板選項印 `Tx`）
+- T0＋M0（AJCC 第 9 版無總分期）：目前照樣產生勾選表並提醒，IMP 只印 `T0N1M0 (AJCC 9th edition).`、不印總分期，前面仍是模板原文 `Lung cancer, preliminary imaging staging`；這樣寫是否可以，或 T0 時是否根本不該附肺癌勾選表
 - Tis 或 T0 搭配 M1 時（Tis 依定義只有 N0、M0），包括 Tis 同時勾 N1–N3 再加 M1（例如 `TisN1M1a`）：目前依「有 M1 時不看 T、N」印出 IVA／IVB，是否改為請醫師修正勾選
 - 「T 分期取所有勾選條件中最高者」是否也適用於 TX、T0、Tis：目前這三項與其他 T 同時勾選時回報「T 勾選了多個類別」（例如 Tis＋T1a 不自動取 T1a）
 - N、M 勾了多個類別時是否也取最高者（例如 M1a 胸膜積水＋M1b 單一胸外轉移 → M1b；N1＋N2a → N2a）：目前回報「勾選了多個類別」請醫師只留一個

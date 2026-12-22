@@ -6,7 +6,7 @@ spec「總分期」：依大小建議 T 類別時（T1a ≤1、T1b >1–2、T1c 
 
 import pytest
 
-from app.lung_form import LungForm, generate, t_by_size
+from app.lung_form import T0_WARNING, LungForm, generate, t_by_size
 
 SIZE_MISMATCH = "T 類別與大小不符"
 
@@ -99,7 +99,9 @@ def test_size_mismatch_does_not_change_checked_t():
     dict(size_cm="3.5", t={"Tx", "T1c"}),                   # T 勾選本身已是錯誤，先修正 T
 ])
 def test_no_size_comparison(kw):
-    assert generate(form(**kw)).warnings == ()
+    # T0＋M0 另有「無法分期」的提醒（見 test_imp.py），這裡只看沒有大小不符
+    assert SIZE_MISMATCH not in generate(form(**kw)).warnings
+    assert all(w == T0_WARNING for w in generate(form(**kw)).warnings)
 
 
 def test_warning_has_no_patient_data():
