@@ -60,3 +60,11 @@ def test_health_drafts_is_local_only():
     """份數的變化看得出醫師的使用時段，只給本機的更新程式查詢。"""
     r = TestClient(app, client=("192.168.1.20", 50000)).get("/health/drafts")
     assert r.status_code == 404
+
+
+def test_changelog_has_section_for_current_version():
+    """更新完成後會顯示 CHANGELOG.md 中這一版的說明（deploy/update.py）；發版時不可漏寫。"""
+    from deploy.update import changelog_section
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert changelog_section(text, __version__)
+    assert text.index(f"## {__version__}") < text.index("## 0.1.0") or __version__ == "0.1.0"   # 新版放最上面
