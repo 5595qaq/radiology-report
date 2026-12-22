@@ -1,14 +1,14 @@
 {
   "permissions": {
     "deny": [
-      "Read(./data/raw/**)",
-      "Edit(./data/raw/**)"
+      "Read(/data/raw/**)",
+      "Edit(/data/raw/**)"
     ],
     "ask": [
-      "Edit(./config/**)",
-      "Edit(./data/**)",
-      "Edit(./tests/staging_cases.csv)",
-      "Edit(./.claude/**)"
+      "Edit(/config/**)",
+      "Edit(/data/**)",
+      "Edit(/tests/staging_cases.csv)",
+      "Edit(/.claude/**)"
     ]
   }
 }

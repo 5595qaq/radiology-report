@@ -38,11 +38,11 @@ PR 改到以下任何一項，另外跑 `/security-review`：
 ## 4. Push 與開 PR
 
 1. `git push -u origin <分支>`。
-2. PR 描述先寫到暫存檔，再 `gh pr create --base main --title "…" --body-file <檔案>`。描述用繁體中文，包含：
-   - **內容**：改了什麼、為什麼（給審查的人看，不是程式細節的流水帳）
-   - **Code review**：發現什麼、怎麼修、哪些不修及原因；沒有問題時寫「沒有重要的問題」
-   - **Security review**：有跑時寫結果
-   - **測試**：新增的測試與 `pytest -m "not llm"` 的結果
+2. PR 描述先寫到暫存檔，再 `gh pr create --base main --title "…" --body-file <檔案>`。`--body-file` 不會套用 `.github/pull_request_template.md`，所以描述要照範本的段落寫，用繁體中文：
+   - **`## 這個 PR 做了什麼`**：改了什麼、為什麼（給審查的人看，不是程式細節的流水帳）；對應 `docs/tasks.md` 第幾項；有對應的 issue 寫 `Closes #編號`，沒有就刪掉這行
+   - **`## Code review 結果`**：發現什麼、怎麼修、哪些不修及原因；沒有問題時寫「已檢查，無問題」
+   - **`## Security review 結果`**：有跑時才加這段
+   - **`## 檢查清單`**：照範本逐項列出並勾選（`- [x]`）；不適用的項目保留並註明「不適用」，例如沒動到 LLM 就寫明沒有跑 `pytest -m llm` 的原因；沒做到的項目不要勾，並在上面的段落說明
    - 結尾加上系統提示指定的 PR 署名
 3. 回報 PR 網址，並提醒人審查後合併。
 
