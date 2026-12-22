@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.access import allowed, rejection
 from app.api import NO_STORE, current_drafts, router as api_router, validation_error_handler
 from app.drafts import SWEEP_INTERVAL
 from app.logs import config_version, configure_logging, describe_exception
@@ -54,6 +55,15 @@ async def _sweep_drafts() -> None:
 
 app = FastAPI(title="胸部 CT 報告草稿", version=__version__, lifespan=lifespan)
 app.include_router(api_router)
+
+
+# 先註冊的中介層在內層：允許清單擋下的請求，外層的 log_requests 照樣記一行（狀態碼 403）
+@app.middleware("http")
+async def allowed_clients(request: Request, call_next):
+    """只讓 ALLOWED_CLIENTS 列出的電腦連線（app/access.py）；Mac 本機一律允許。"""
+    if not allowed(request.client.host if request.client else None):
+        return rejection(request)
+    return await call_next(request)
 
 
 @app.middleware("http")
