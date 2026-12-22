@@ -311,3 +311,55 @@ def test_future_conference_date_warns():
     result = revise(ORIGINAL_TEXT, REVISED_FORM, conf_date="2999/11/12")
     assert result.text is not None
     assert "討論會日期晚於今天，請確認年份" in result.warnings
+
+
+# ---------- 可填文字的欄位：讀入原勾選表時帶入，修訂版可修改 ----------
+
+FILLED = (ORIGINAL_TEXT.replace("Imaging Protocol: ____ ", "Imaging Protocol: contrast-enhanced")
+          .replace("□Other: ____ ", "■Other: hilum")
+          .replace(OTHER, "6. Other findings:\r\n  Old TB in RUL.\r\n  \r\n   Emphysema.\r\n"))
+
+
+def test_parse_puts_text_into_form_fields():
+    form = parse_form(FILLED).form
+    assert form.protocol == "contrast-enhanced"
+    assert form.location_other == "hilum"
+    assert form.other_findings == "Old TB in RUL.\n\n Emphysema."    # 去掉模板的兩格空白，其餘照寫
+
+
+def test_parse_blank_fields_are_none():
+    form = parse_form(ORIGINAL_TEXT).form
+    assert (form.protocol, form.location_other, form.other_findings) == (None, None, None)
+
+
+def test_parse_other_text_without_other_checked_not_put_in_form():
+    """原版有填 Other 部位卻沒勾 Other：不放進勾選（會違反檢查），原版重印仍照原樣。"""
+    original = ORIGINAL_TEXT.replace("□Other: ____ ", "□Other: hilum")
+    parsed = parse_form(original)
+    assert parsed.errors == () and parsed.form.location_other is None
+    text = revise(original, REVISED_FORM, conf_date="2026/11/12").text
+    assert "□Other: hilum \r\n" in text.split("\r\n\r\n" + TITLE)[1]
+
+
+def test_round_trip_through_form_fields_is_verbatim():
+    """讀入後不修改直接產生修訂版：文字欄位與原版逐字相同。"""
+    form = parse_form(FILLED).form
+    revised = form.model_copy(update=dict(size_cm="7.5", t={"T4_size"}, n={"N2a"}, m={"M0"}))
+    top, bottom = revise(FILLED, revised, conf_date="2026/11/12").text.split("\r\n\r\n" + TITLE)
+    for part in (top, bottom):
+        assert "   Imaging Protocol: contrast-enhanced \r\n" in part
+        assert "■Other: hilum \r\n" in part
+        assert "6. Other findings:\r\n  Old TB in RUL.\r\n  \r\n   Emphysema.\r\n= = = = = =" in part
+
+
+def test_revised_text_fields_can_be_edited():
+    form = parse_form(FILLED).form
+    revised = form.model_copy(update=dict(protocol="", location_other="right hilum",
+                                          other_findings="New pleural effusion."))
+    top, bottom = revise(FILLED, LungForm(**revised.model_dump()), conf_date="2026/11/12").text.split(
+        "\r\n\r\n" + TITLE)
+    assert "   Imaging Protocol: ____ \r\n" in top          # 醫師清空：修訂版印回 ____
+    assert "■Other: right hilum \r\n" in top
+    assert "6. Other findings:\r\n  New pleural effusion.\r\n= = = = = =" in top
+    assert "   Imaging Protocol: contrast-enhanced \r\n" in bottom   # 原版照原樣
+    assert "  Old TB in RUL." in bottom

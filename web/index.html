@@ -95,10 +95,12 @@
           <legend>1. Imaging</legend>
           <label>Imaging Date <input id="imaging-date" placeholder="YYYY/MM/DD" size="12"></label>
           <div class="options" data-field="modality"></div>
+          <label class="text-field">Imaging Protocol <input id="protocol" maxlength="200" placeholder="沒填印 ____"></label>
         </fieldset>
         <fieldset>
           <legend>2. Tumor Location/Size</legend>
           <div class="options" data-field="location"></div>
+          <label class="text-field">Other 部位 <input id="location-other" maxlength="200" placeholder="填了會自動勾 Other；沒填印 ____"></label>
           <div class="size">
             Size:
             <label><input type="radio" name="size" value=""> 未選</label>
@@ -119,6 +121,11 @@
         <fieldset>
           <legend>5. Distant Metastasis (M)</legend>
           <div class="options" data-field="m"></div>
+        </fieldset>
+        <fieldset>
+          <legend>6. Other findings</legend>
+          <textarea id="other-findings" rows="3" maxlength="2000" spellcheck="false"
+                    placeholder="一行一項；沒填時照模板留空白行"></textarea>
         </fieldset>
         <button type="button" id="clear">全部清除</button>
       </form>

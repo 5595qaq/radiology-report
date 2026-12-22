@@ -328,6 +328,7 @@ _FIELD_LABELS = {
     "size_cm": "大小", "t": "T", "n": "N", "m": "M",
     "text": "貼上的內容", "original_text": "原勾選表", "conf_date": "討論會日期", "revised": "修訂版勾選",
     "format": "格式",
+    "protocol": "Imaging Protocol", "location_other": "Location Other", "other_findings": "Other findings",
 }
 
 
@@ -335,6 +336,8 @@ _FIELD_LABELS = {
 _KNOWN_VALUE_ERRORS = {
     "日期格式應為 YYYY/MM/DD", "日期不存在", "大小只填數字（單位 cm），例如 5.1",
     "勾選 Measurable 時要填大小", "有填大小時要勾選 Measurable",
+    "有填 Other 部位時要勾選 Location 的 Other", "Imaging Protocol 不可換行", "Location Other 不可換行",
+    "Other findings 不可包含勾選表的分隔線或標題",
 }
 
 

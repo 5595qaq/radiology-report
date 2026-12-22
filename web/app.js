@@ -61,6 +61,10 @@ function readForm() {
   form.size = size && size.value ? size.value : null;
   const cm = $("size-cm").value.trim();
   form.size_cm = cm || null;
+  // 可填文字的欄位照寫送出（空白由後端視為沒填，印模板的 ____ 或空白行）
+  form.protocol = $("protocol").value;
+  form.location_other = $("location-other").value;
+  form.other_findings = $("other-findings").value;
   return form;
 }
 
@@ -75,6 +79,9 @@ function fillForm(form) {
     radio.checked = radio.value === (form.size || "");
   }
   $("size-cm").value = form.size_cm || "";
+  $("protocol").value = form.protocol || "";
+  $("location-other").value = form.location_other || "";
+  $("other-findings").value = form.other_findings || "";
 }
 
 // ---------- 預覽 ----------
@@ -260,6 +267,12 @@ async function init() {
       measurable.checked = true;
     } else if (measurable.checked) {
       document.querySelector('input[name="size"][value=""]').checked = true;  // 清空大小時取消 Measurable
+    }
+  });
+  $("location-other").addEventListener("input", () => {
+    // 比照大小與 Measurable：填了 Other 部位就勾 Other（清空時不取消，Other 可以不填部位）
+    if ($("location-other").value.trim()) {
+      document.querySelector('input[name="location"][value="Other"]').checked = true;
     }
   });
   $("original").addEventListener("input", () => {

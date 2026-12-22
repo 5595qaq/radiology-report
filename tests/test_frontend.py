@@ -227,3 +227,14 @@ def test_report_picker_review_fixes():
     assert ".focus()" not in pick and "FORMAT_LINES" in pick
     assert "[ \\t]*([A-Ea-e])" in code
     assert 'el("insert-example").disabled = true' in code
+
+def test_lung_form_text_inputs():
+    """Imaging Protocol、Location Other、6. Other findings 都有輸入欄位，讀取與帶入（修訂分期）都包含。"""
+    html = client.get("/").text
+    for id_ in ("protocol", "location-other", "other-findings"):
+        assert f'id="{id_}"' in html
+    code = js()
+    read = code[code.index("function readForm()"):code.index("function fillForm(")]
+    fill = code[code.index("function fillForm("):code.index("// ---------- 預覽")]
+    for field in ("protocol", "location_other", "other_findings"):
+        assert field in read and field in fill

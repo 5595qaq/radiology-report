@@ -16,7 +16,7 @@ from app.checks import MAX_CHARS, char_count
 from pydantic import ValidationError
 
 from app.lung_form import (
-    BLANK, CHECKED, CRLF, OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm,
+    BLANK, CHECKED, CRLF, OPTIONS, OTHER_INDENT, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm,
     fill_template, generate,
 )
 
@@ -146,6 +146,14 @@ def parse_form(text: str) -> ParsedForm:
             data["size"] = value
         else:
             data.setdefault(field, set()).add(value)
+    # 醫師填的文字放進勾選的欄位，讀入後在畫面上可直接修改（原版重印仍用 blanks、other_findings 照原樣）
+    if blanks[0] != BLANK:
+        data["protocol"] = blanks[0]
+    if blanks[1] != BLANK and "Other" in data.get("location", set()):
+        data["location_other"] = blanks[1]   # 沒勾 Other 卻有文字：不放進勾選，原版重印仍照原樣
+    if other != list(_BLANK_OTHER):
+        # 去掉模板的兩格空白（產生時會加回），其餘照寫
+        data["other_findings"] = "\n".join(_strip_indent(line) for line in other)
     try:
         form = LungForm(**data)
     except ValidationError:
@@ -154,20 +162,24 @@ def parse_form(text: str) -> ParsedForm:
                       chars_before=char_count("".join(line + "\n" for line in lines[:start])))  # 含接到勾選表前的換行
 
 
-def _restore(lines: list[str], parsed: ParsedForm, form: LungForm) -> list[str]:
-    """填回醫師在 ____ 欄位與 Other findings 寫的文字。lines 是 form 經 fill_template() 或 generate() 的各行。
+def _strip_indent(line: str) -> str:
+    """去掉行首最多兩格空白（模板 Other findings 下那一行的兩格空白）。"""
+    return line[min(len(line) - len(line.lstrip(" ")), len(OTHER_INDENT)):]
 
-    Location 的 Other 文字只在 form 仍勾 Other 時填回，避免修訂版印出「□Other: 原部位」。
+
+_TEXT_FIELDS = ("protocol", "location_other", "other_findings")
+
+
+def _restore(lines: list[str], parsed: ParsedForm) -> list[str]:
+    """重印原版：填回醫師在 ____ 欄位與 Other findings 寫的原文（照原樣，不經過勾選欄位的整理）。
+    lines 是原版勾選（不含文字欄位）經 fill_template() 的各行。修訂版改由勾選的文字欄位產生，不用這裡。
     """
     blanks = iter(parsed.blanks)
     out = []
     for template, line in zip(TEMPLATE_LINES[:_OTHER + 1], lines):
         if BLANK in template:  # 這些行只有 □（填成 ■ 長度不變），____ 的位置與模板相同
             idx = template.index(BLANK)
-            text = next(blanks)
-            if template[:idx].endswith(f"{UNCHECKED}Other: ") and "Other" not in form.location:
-                text = BLANK
-            line = line[:idx] + text + line[idx + len(BLANK):]
+            line = line[:idx] + next(blanks) + line[idx + len(BLANK):]
         out.append(line)
     return out + list(parsed.other_findings) + lines[_SEP:]
 
@@ -192,17 +204,25 @@ def revise(original_text: str, revised: LungForm, conf_date: str) -> FormResult:
     errors += [f"原勾選表：{e}" for e in parsed.errors]
     if parsed.form is not None and parsed.form.imaging_date != revised.imaging_date:
         errors.append("修訂版的檢查日期與原勾選表不同")
+    # 修訂版的文字欄位：畫面會送出（讀入原勾選表時已帶入、醫師可修改）；沒送的欄位沿用原版
+    if parsed.form is not None:
+        carry = {f: getattr(parsed.form, f) for f in _TEXT_FIELDS if f not in revised.model_fields_set}
+        if "location_other" in carry and "Other" not in revised.location:
+            carry["location_other"] = None   # 修訂版取消 Other：不帶入原部位
+        revised = revised.model_copy(update=carry)
     result = generate(revised)
     errors += [f"修訂版：{e}" for e in result.errors]
     warnings = [f"修訂版：{w}" for w in result.warnings]
     if errors:
         return FormResult(text=None, errors=tuple(errors), warnings=tuple(warnings))
 
-    top = _restore(result.text.split(CRLF), parsed, revised)
+    top = result.text.split(CRLF)
     top[0] = _TITLE + _REVISED_SUFFIX.format(date=f"{conf:%m/%d}")
     if not REVISED_INCLUDES_IMP:
         top = top[:top.index(SEP, _OTHER) + 1]
-    bottom = _restore(fill_template(parsed.form), parsed, parsed.form)
+    # 原版照貼回的原文重印：先印沒有文字的模板，再填回原文（不經過勾選欄位的整理）
+    bottom = _restore(fill_template(parsed.form.model_copy(update=dict.fromkeys(_TEXT_FIELDS))),
+                      parsed)
     bottom = bottom[:bottom.index(SEP, _OTHER) + 1] + ["IMP:", parsed.imp]
     text = CRLF.join(top + [""] + bottom)
     if conf > datetime.now():
