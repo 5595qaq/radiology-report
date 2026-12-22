@@ -4,7 +4,7 @@
 
 | 風險 | 可能性 | 影響 | 對策 |
 | --- | --- | --- | --- |
-| LLM 改變判讀的語氣而逐句比對抓不到：關鍵字以逗號拆成多項，`R/O infection, inflammation or metastasis` 被拆開後寫成「Rule out infection… Inflammation or metastasis is suggested」（反向測試 report_09）；`pneumonia` 寫成「Pneumonia is suspected」 | 中 | 中 | 比對只看大小、日期、部位與發現詞，不看語氣；醫師審閱時把關。可考慮 `R/O`、`or` 之後的內容不拆項（待評估） |
+| LLM 改變判讀的語氣而逐句比對抓不到：關鍵字以逗號拆成多項，`R/O infection, inflammation or metastasis` 被拆開後寫成「Rule out infection… Inflammation or metastasis is suggested」（反向測試 report_09）；`pneumonia` 寫成「Pneumonia is suspected」 | 中 | 中 | 比對只看大小、日期、部位與發現詞，不看語氣；醫師審閱時把關。R/O 等鑑別診斷已改為不拆項，並在 prompt 要求列為可能性（2026/12/22）；其他語氣改變（如 suspected）仍靠醫師審閱 |
 | 正常句與異常描述矛盾（例如 Others 段寫淋巴結腫大，縱隔段仍印 No lymphadenopathy），醫師沒細看就貼上 | 高 | 高 | 報告檢查第 4 項提醒並指向該正常句；長期需醫師提供拆開的正常句，有異常時不印（spec 待醫師確認） |
 | LLM 加入關鍵字沒有的發現 | 中 | 高 | 正常句由模板產生；異常句逐句比對關鍵字；醫師審閱後才簽發 |
 | 分期計算錯誤 | 低 | 高 | 對分期表所有組合寫單元測試（`tests/staging_cases.csv`）；AJCC 改版時更新 |

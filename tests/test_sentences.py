@@ -490,3 +490,13 @@ def test_impression_item_citing_several_findings_is_not_merged():
          ("Consolidation in the right upper lobe and left lower lobe.", ["F1.1", "F2.1"])],
     ))
     assert len(run(text, llm).impression) == 2
+
+
+def test_prompt_keeps_differential_as_possibilities():
+    """反向測試 report_09：R/O 的鑑別診斷不可寫成 suggested。"""
+    text = "格式: E\nRUL: cavity lesion 55.4mm, R/O infection, inflammation or metastasis\n"
+    llm = FakeLLM(reply({"F1": [("x", ["F1.1", "F1.2"])]}, [("x", ["F1.1"])]))
+    run(text, llm)
+    prompt = llm.prompts[0]
+    assert '"R/O infection, inflammation or metastasis"' in prompt
+    assert "differential" in prompt.lower() and "R/O" in prompt

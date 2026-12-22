@@ -6,7 +6,8 @@
     RUL: ...                異常所在肺葉（縮寫見 config/checks.yaml 的 lobes；可寫多個，如 RML/RLL）
     other: ...              肺以外的發現（可多行）
     rec: ...                建議與追蹤時間
-肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小。
+肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小；`R/O`、`rule out`、`DDx`、`D/D`、`differential`
+之後到分號或行尾是一項鑑別診斷，不以逗號拆開。
 
 解析不了的地方回報第幾行、不猜（例如只有年月的日期、無效的肺葉縮寫）。
 錯誤訊息只寫行號與類別，不回填輸入內容（spec「Log」）；可以附上正確寫法（固定文字）。
@@ -37,6 +38,10 @@ _MONTHS = re.compile(r"(?<![0-9.])([0-9]+(?:\s*(?:-|~|\bto\b)\s*[0-9]+)?)\s*(?:m
 _RANGE_SEP = re.compile(r"\s*(?:-|~|\bto\b)\s*", re.IGNORECASE)
 _PREV = re.compile(r"\bprev\b", re.IGNORECASE)   # 整個字；prevascular 不算
 _ITEM_SEP = re.compile(r"[,，;；]")
+# 鑑別診斷（R/O infection, inflammation or metastasis）：從標記所在的項目起到分號或行尾是一項，逗號不拆
+# （拆開後 LLM 會把其中一個寫成 suggested；反向測試 report_09）
+_DIFFERENTIAL = re.compile(r"(?<![\w/])(?:r/o|rule\s+out|ddx|d/d|differential)(?![\w/])", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"[;；]")
 # 全形英數與符號（Ｕ+FF01–FF5E）與全形空白 → 半形。只用在名稱與「格式」「CMP」的值；肺葉、other、rec 的內容照原文
 _HALFWIDTH = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)} | {0x3000: 0x20}
 _LOBE_LIST = "、".join(LOBES.values())
@@ -145,8 +150,20 @@ def parse_keywords(text: str) -> ParsedKeywords:
     )
 
 
+def _split_items(value: str) -> list[str]:
+    m = _DIFFERENTIAL.search(value)
+    if not m:
+        return [i.strip() for i in _ITEM_SEP.split(value) if i.strip()]
+    start = max((s.end() for s in _ITEM_SEP.finditer(value, 0, m.start())), default=0)
+    end = _CLAUSE_END.search(value, m.end())
+    stop = end.start() if end else len(value)
+    rest = _split_items(value[end.end():]) if end else []
+    head = [i.strip() for i in _ITEM_SEP.split(value[:start]) if i.strip()]
+    return head + [value[start:stop].strip()] + rest
+
+
 def _finding(lobes: tuple[str, ...], value: str) -> LobeFinding:
-    items = tuple(i.strip() for i in _ITEM_SEP.split(value) if i.strip())
+    items = tuple(i for i in _split_items(value) if i)
     sizes: list[Size] = []
     prev: list[Size] = []
     for item in items:
