@@ -10,6 +10,8 @@
 統計項目：
 - JSON：LLM 回傳可用的 JSON（LLMError 視為失敗）
 - 句數／標示：LLM 寫的句子（Findings＋Impression）與其中被逐句比對標示的句數（規則 2，最重要）
+- 漏寫：有關鍵字沒寫進句子的段落、Impression 漏掉的段落（assemble 的提醒）
+- 思考內容：回覆含思考內容（<think> 段落或另外的 reasoning 欄位）的次數，確認思考模式有關閉
 - 改放關鍵字：LLM 漏寫或失敗、改放關鍵字原文的段落與 Impression 條數
 - 組合：/api/report/compose 同樣的組合是否成功；檢查：/api/report/check 的提醒數
 - 相似度：與醫師原文的文字相似度（difflib，0–1，只供參考：醫師原文本身有錯字與格式差異）
@@ -20,7 +22,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import difflib
-import json
 import os
 import re
 import sys
@@ -78,6 +79,7 @@ async def run_case(name: str, case: dict, client) -> dict:
     called = plan.prompt is not None
     json_ok = True
     if called:
+        thinks = getattr(client, "think_replies", 0)
         start = time.perf_counter()
         try:
             output = await client.generate_json(plan.prompt, SCHEMA)
@@ -85,7 +87,8 @@ async def run_case(name: str, case: dict, client) -> dict:
             json_ok = False
             warnings.append(llm_warning(exc))
         seconds = round(time.perf_counter() - start, 1)
-        think = output is not None and "<think>" in json.dumps(output, ensure_ascii=False)
+        # 客戶端回傳前已刪掉 <think> 段落、也不回傳 reasoning 欄位（app/llm.py），看它的計數
+        think = getattr(client, "think_replies", 0) > thinks
     result = assemble(plan, output, warnings)
 
     llm_sentences = [s for p in result.paragraphs if p.source == "llm" for s in p.sentences]
@@ -112,6 +115,8 @@ async def run_case(name: str, case: dict, client) -> dict:
         "sentences": len(llm_sentences) + len(llm_imp),
         "flagged": sum(bool(s.issues) for s in llm_sentences) + sum(bool(i.issues) for i in llm_imp),
         "fallback": fallback,
+        "uncovered": sum("有關鍵字沒有寫進句子" in w for w in result.warnings),
+        "missing_impression": sum("Impression 缺少" in w for w in result.warnings),
         "compose_ok": composed.text is not None,
         "compose_errors": len(composed.errors),
         "warnings": len(composed.warnings),
@@ -127,7 +132,8 @@ def _yes(v: bool) -> str:
 
 
 def summarize(rows: list[dict], model: str, setting: str = "") -> str:
-    head = ["報告", "格式", "LLM", "JSON", "秒", "LLM 句數", "被標示", "改放關鍵字", "組合", "檢查提醒", "字數",
+    head = ["報告", "格式", "LLM", "JSON", "秒", "LLM 句數", "被標示", "漏寫關鍵字", "Impression 漏段", "改放關鍵字",
+            "組合", "檢查提醒", "字數",
             "相似度（全文）", "相似度（Impression）"]
     lines = [f"# 反向測試：{model}", "", f"- 日期：{date.today():%Y/%m/%d}",
              f"- 關閉思考模式的設定：{setting or '（未設定）'}",
@@ -138,7 +144,8 @@ def summarize(rows: list[dict], model: str, setting: str = "") -> str:
         llm = _yes(r["llm_called"])
         lines.append("| " + " | ".join(str(x) for x in [
             name, r["format"], llm, _yes(r["json_ok"]) if r["llm_called"] else "—",
-            r["seconds"] if r["llm_called"] else "—", r["sentences"], r["flagged"], r["fallback"],
+            r["seconds"] if r["llm_called"] else "—", r["sentences"], r["flagged"], r["uncovered"],
+            r["missing_impression"], r["fallback"],
             _yes(r["compose_ok"]), r["check_issues"], r["chars"], r["sim_report"], r["sim_impression"]]) + " |")
 
     def block(title: str, rs: list[dict]) -> list[str]:
@@ -149,8 +156,10 @@ def summarize(rows: list[dict], model: str, setting: str = "") -> str:
         mean = lambda xs: round(sum(xs) / len(xs), 2) if xs else 0   # noqa: E731
         return [f"### {title}（{len(rs)} 份）", "",
                 f"- 呼叫 LLM：{len(called)} 份；JSON 成功 {sum(r['json_ok'] for r in called)}／{len(called)}；"
-                f"輸出含 `<think>`：{sum(r['think'] for r in called)} 份",
+                f"含思考內容：{sum(r['think'] for r in called)} 份",
                 f"- LLM 句數 {sentences}，被標示 {flagged}（{round(100 * flagged / sentences) if sentences else 0}%）",
+                f"- 漏寫：有關鍵字沒寫進句子 {sum(r['uncovered'] for r in rs)} 段、"
+                f"Impression 漏掉 {sum(r['missing_impression'] for r in rs)} 段",
                 f"- 改放關鍵字：{sum(r['fallback'] for r in rs)} 處",
                 f"- 組合成功 {len(ok)}／{len(rs)}；檢查提醒共 {sum(r['check_issues'] for r in rs)} 個",
                 f"- 平均秒數（呼叫 LLM 的）：{mean([r['seconds'] for r in called])}；最長 "

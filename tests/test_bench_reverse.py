@@ -20,12 +20,14 @@ CASES = load_cases()
 
 
 class FakeLLM:
-    def __init__(self, reply=None, error=None):
-        self.reply, self.error = reply, error
+    def __init__(self, reply=None, error=None, think=False):
+        self.reply, self.error, self.think = reply, error, think
+        self.think_replies = 0
 
     async def generate_json(self, prompt, schema=None):
         if self.error:
             raise self.error
+        self.think_replies += self.think     # 真的客戶端在刪掉 <think> 段落時計數（app/llm.py）
         return self.reply
 
 
@@ -95,3 +97,22 @@ def test_results_contain_only_numbers_not_report_text():
     assert SENTINEL not in json.dumps(row)
     assert SENTINEL not in summarize([row], model="fake")
     assert all(isinstance(v, (int, float, bool, str)) for v in row.values())
+
+
+def test_think_counted_from_client():
+    """code review：客戶端回傳前已刪掉 <think>，要看客戶端的計數，不是看回傳的內容。"""
+    reply = {"findings": [{"id": "F1", "sentences": [{"text": "Reticular infiltration in the RML.",
+                                                       "sources": ["F1.1"]}]}],
+             "impression": [{"text": "Reticular infiltration in the RML.", "sources": ["F1.1"]}]}
+    assert _run("report_13", FakeLLM(reply, think=True))["think"] is True
+    assert _run("report_13", FakeLLM(reply))["think"] is False
+
+
+def test_missing_keywords_and_impression_are_counted():
+    """code review：LLM 漏寫關鍵字、Impression 漏掉某段（assemble 的提醒）也要統計。"""
+    reply = {"findings": [{"id": "F1", "sentences": [{"text": "A GGO in the left lower lobe.", "sources": ["F1.1"]}]}],
+             "impression": []}
+    row = _run("report_10", FakeLLM(reply))   # F1 有兩項關鍵字（GGO 8.5mm、stable），只寫了一項
+    assert row["uncovered"] >= 1
+    assert row["missing_impression"] >= 1
+    assert "漏寫" in summarize([row], model="fake")
