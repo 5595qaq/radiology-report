@@ -18,8 +18,8 @@
 
   let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
   let formatInfo = {};        // 格式 → {id, name, example, phrases}（/api/report/options）
-  const FORMAT_LINE = /^[ \t]*格式[ \t]*[:：].*$/m;
-  const FORMAT_LINES = /^[ \t]*格式[ \t]*[:：].*$/gm;
+  const FORMAT_LINE = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/m;
+  const FORMAT_LINES = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/gm;
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
@@ -61,7 +61,10 @@
   }
 
   function formatOf(text) {
-    const m = text.match(/^[ \t]*格式[ \t]*[:：][ \t]*([A-Ea-e])[ \t]*$/m);   // 與後端相同：只看同一行
+    // 與後端相同：全形英數與全形空白先轉半形（格式：Ａ → 格式:A），只看同一行
+    const half = text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/\u3000/g, " ");
+    const m = half.match(/^[ \t]*格式[ \t]*[:：][ \t]*([A-Ea-e])[ \t]*$/m);
     return m ? m[1].toUpperCase() : null;
   }
 

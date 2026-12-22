@@ -451,3 +451,42 @@ def test_bilateral_keyword_does_not_allow_one_side():
     llm = FakeLLM(reply({"O1": [(sentence, ["O1.1"])]}, [(sentence, ["O1.1"])]))
     issues = run(text, llm).paragraphs[0].sentences[0].issues
     assert any("左右側" in i for i in issues)
+
+
+# ---------- 同一段發現被 LLM 拆成多條 Impression（醫師輸入模擬測試 A12、E3） ----------
+
+def test_impression_items_of_same_finding_are_merged():
+    text = ("格式: A\nCMP: 2023/12/18\n"
+            "LLL: part solid nodule 16.3mm, prev 35mm, response\n"
+            "other: atherosclerotic plaques, coronary arteries\n")
+    llm = FakeLLM(reply(
+        {"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])],
+         "O1": [("Atherosclerotic plaques are present in the coronary arteries.", ["O1.1"])]},
+        [("Part solid nodule in the left lower lobe, 16.3 mm.", ["F1.1"]),
+         ("Atherosclerotic plaques in the coronary arteries.", ["O1.1"]),
+         ("It was 35 mm previously, consistent with response.", ["F1.2", "F1.3"])],
+    ))
+    result = run(text, llm)
+    assert [i.text for i in result.impression] == [
+        "Part solid nodule in the left lower lobe, 16.3 mm. It was 35 mm previously, consistent with response.",
+        "Atherosclerotic plaques in the coronary arteries."]
+    assert all(i.source == "llm" for i in result.impression)
+
+
+def test_merged_impression_keeps_issues():
+    llm = FakeLLM(reply({"F1": [(GOOD, ["F1.1", "F1.2", "F1.3"])]},
+                        [("Part solid nodule in the left lower lobe, 16.3 mm.", ["F1.1"]),
+                         ("Suspicious for metastasis.", ["F1.3"])]))
+    (item,) = run(LLL, llm).impression
+    assert item.issues          # 第二句加了關鍵字沒有的判讀，合併後仍標示
+
+
+def test_impression_item_citing_several_findings_is_not_merged():
+    text = "格式: E\nRUL: consolidation\nLLL: consolidation\n"
+    llm = FakeLLM(reply(
+        {"F1": [("Consolidation is present in the right upper lobe.", ["F1.1"])],
+         "F2": [("Consolidation is present in the left lower lobe.", ["F2.1"])]},
+        [("Consolidation in the right upper lobe.", ["F1.1"]),
+         ("Consolidation in the right upper lobe and left lower lobe.", ["F1.1", "F2.1"])],
+    ))
+    assert len(run(text, llm).impression) == 2

@@ -183,3 +183,50 @@ def test_api_parse_too_long_without_echo():
     response = client.post("/api/keywords/parse", json={"text": "SENTINEL_1234" * 10_000})
     assert response.status_code == 422
     assert "SENTINEL_1234" not in response.text
+
+
+# ---------- 醫師輸入模擬測試：全形名稱與更具體的錯誤訊息 ----------
+
+LOBE_LIST = "RUL、RML、RLL、LUL、LLL、Lingula"
+
+
+def test_fullwidth_names_and_labels_are_accepted():
+    r = ok("格式：Ａ\nＣＭＰ：２０２６／０６／１８\nＲＵＬ／ＲＭＬ: nodule 5mm\nｏｔｈｅｒ: plaque\nＲＥＣ: f/u 3m\n")
+    assert r.format == "A" and r.cmp_date == "2026/06/18"
+    assert r.findings[0].lobes == ("RUL", "RML")
+    assert r.other == ("plaque",) and r.rec == "f/u 3m"
+
+
+def test_fullwidth_content_is_kept_as_typed():
+    """內容照原文（全形數字仍不算大小，見 test_fullwidth_digits_are_not_sizes）。"""
+    r = ok("格式: E\nＲＵＬ: nodule ５mm\n")
+    assert r.findings[0].items == ("nodule ５mm",)
+
+
+@pytest.mark.parametrize("key", ["右上葉", "左下葉", "舌葉"])
+def test_chinese_lobe_name_asks_for_abbreviation(key):
+    r = parse_keywords(f"格式: D\n{key}: nodule 5mm\n")
+    assert r.errors == (f"第 2 行：肺葉請用英文縮寫：{LOBE_LIST}",)
+
+
+def test_unknown_item_lists_allowed_names():
+    r = parse_keywords("格式: D\nRLU: nodule 5mm\n")
+    (e,) = r.errors
+    assert e.startswith("第 2 行：無法辨識的項目") and LOBE_LIST in e and "CMP" in e and "other" in e
+    assert "RLU" not in e
+
+
+def test_invalid_lobe_in_list_lists_abbreviations():
+    (e,) = parse_keywords("格式: D\nRUL/RLU: nodule 5mm\n").errors
+    assert e == f"第 2 行：肺葉縮寫無法辨識，可用：{LOBE_LIST}"
+
+
+@pytest.mark.parametrize("line", ["RUL nodule 5mm", "rul nodule", "CMP 2026/06/18", "other plaque", "ＲＵＬ nodule"])
+def test_missing_colon_after_known_name(line):
+    (e,) = parse_keywords(f"格式: D\n{line}\n").errors
+    assert e == "第 2 行：名稱後面要加冒號，例如「RUL: nodule 5mm」"
+
+
+def test_missing_colon_unknown_line_keeps_general_message():
+    (e,) = parse_keywords("格式: D\nnodule in right lung\n").errors
+    assert e == "第 2 行：請寫成「名稱: 內容」"

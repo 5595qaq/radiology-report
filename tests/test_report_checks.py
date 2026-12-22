@@ -4,6 +4,7 @@
 沒列在 spec 的範例也不可有誤報；其中 report_06、16 經人工檢查確有不一致，列在 EXPECTED（待醫師確認）。
 """
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -227,6 +228,27 @@ def test_nonexistent_date():
 def test_correct_dates_are_not_flagged():
     text = "Findings:\r\nComparing 2023/12/18. Nodule 11.7 mm.\r\n"
     assert kinds(check_report(text), "date") == []
+
+
+def test_future_date_is_flagged():
+    """醫師輸入模擬測試：CMP 打成明年（2027/06/18）沒有提醒。"""
+    text = "Findings:\r\nComparing 2027/06/18.\r\n\r\nImpression:\r\nStable since 2026/12/22.\r\n"
+    issues = kinds(check_report(text, today=date(2026, 12, 22)), "date")
+    assert [(i.line, "晚於今天" in i.message) for i in issues] == [(2, True)]
+
+
+@pytest.mark.parametrize("text", [
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\nNodule.\r\n\r\nRecommendations:\r\nCT on 2027/03/22.\r\n",
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\n1. Nodule.\r\n2. Follow-up CT on 2027/03/22.\r\n",
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\nNodule, f/u 2027/03/22 suggested.\r\n",
+])
+def test_planned_future_date_is_not_flagged(text):
+    """code review：建議的追蹤日期本來就在未來。"""
+    assert kinds(check_report(text, today=date(2026, 12, 22)), "date") == []
+
+
+def test_future_date_uses_real_today_by_default():
+    assert kinds(check_report(f"Findings:\r\nComparing {date.today().year + 1}/01/01.\r\n"), "date")
 
 
 def test_form_imaging_date_is_not_checked_as_free_text():
