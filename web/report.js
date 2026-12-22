@@ -101,7 +101,8 @@
   }
 
   function finished() {
-    return draft && draft.result && (draft.id === null || draft.status === "done" || draft.status === "failed");
+    return Boolean(draft && draft.result && !draft.lost
+      && (draft.id === null || draft.status === "done" || draft.status === "failed"));
   }
 
   function renderDraft() {
@@ -160,6 +161,7 @@
   }
 
   async function generate() {
+    if (el("generate").disabled) return;   // 送出中（含 Ctrl+Enter）不重複送出，避免佔用共用的 LLM 佇列
     const keywords = el("keywords").value;
     if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
     const seq = ++draftSeq;
@@ -190,7 +192,7 @@
     const data = await request(`/api/drafts/${encodeURIComponent(draft.id)}`);
     if (seq !== draftSeq) return;
     if (data.notFound) {
-      draft.status = "failed";
+      draft.lost = true;               // 報告仍是關鍵字原文：不能複製，請醫師重新產生
       setStatus("找不到這份草稿（可能已逾時或服務重新啟動），請重新產生");
       updateCopy();
       return;
@@ -222,7 +224,7 @@
       keywords: draft.keywords,
       fields: currentFields(format),
       paragraphs: result.paragraphs.map((p) => ({
-        kind: p.kind, title: p.title, text: p.sentences.map((s) => s.text).join(" "),
+        kind: p.kind, title: p.title, source: p.source, text: p.sentences.map((s) => s.text).join(" "),
       })),
       impression: result.impression.map((i) => i.text),
       recommendation: result.recommendation,
@@ -338,6 +340,7 @@
   }
 
   function clearAll() {
+    if (edited && !window.confirm("報告已修改過，全部清除後無法復原，確定嗎？")) return;
     ++draftSeq;
     clearTimeout(pollTimer);
     draft = null;
@@ -354,12 +357,6 @@
   async function init() {
     el("app-report").addEventListener("click", () => showApp("report"));
     el("app-lung").addEventListener("click", () => showApp("lung"));
-    const data = await request("/api/report/fields");
-    if (data.errors) {
-      showList("keyword-errors", ["無法載入格式欄位，請重新整理頁面"]);
-    } else {
-      formatFields = data;
-    }
     el("keywords").addEventListener("input", () => {
       renderFields();
       updateCopy();
@@ -386,6 +383,14 @@
     el("clear-report").addEventListener("click", clearAll);
     el("report-copy").addEventListener("click", onCopy);
     showApp("report");
+    // 欄位清單最後才載入：載入前輸入與按鈕已可使用，載入後依目前的格式補上欄位
+    const data = await request("/api/report/fields");
+    if (data.errors) {
+      showList("keyword-errors", ["無法載入格式欄位，請重新整理頁面"]);
+      return;
+    }
+    formatFields = data;
+    renderFields();
   }
 
   init();

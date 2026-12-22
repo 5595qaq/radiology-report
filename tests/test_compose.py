@@ -179,3 +179,18 @@ def test_api_compose_rejects_bad_input_without_echo(payload):
     r = client.post("/api/report/compose", json=payload)
     assert r.status_code == 422
     assert "x" * 50 not in r.text
+
+
+@pytest.mark.parametrize("source", ["keywords", "pending"])
+def test_format_b_d_keyword_fallback_keeps_lobe(source):
+    """B、D 的肺葉合併成一段：關鍵字原文沒有肺葉，要加上肺葉標題，否則看不出病灶在哪。"""
+    text = ok("格式: D\nRUL: nodule 5mm\nLLL: GGO 8mm\n", fields={"clinical_info": "x"},
+              paragraphs=[{**lobe("Right Upper Lobe", "nodule 5mm"), "source": source},
+                          {**lobe("Left Lower Lobe", "GGO 8mm"), "source": source}], impression=["x"])
+    assert "2.Lungs:\r\nRight Upper Lobe: nodule 5mm\r\nLeft Lower Lobe: GGO 8mm\r\n" in text
+
+
+def test_format_d_llm_sentences_not_prefixed():
+    text = ok("格式: D\nRUL: nodule\n", fields={"clinical_info": "x"},
+              paragraphs=[{**lobe("Right Upper Lobe", "A nodule in the RUL."), "source": "llm"}], impression=["x"])
+    assert "2.Lungs:\r\nA nodule in the RUL.\r\n" in text

@@ -129,3 +129,31 @@ def test_report_ignores_stale_responses():
     code = report_js()
     assert "seq !== draftSeq" in code[code.index("async function poll("):]
     assert "seq !== composeSeq" in code
+
+
+def test_report_lost_draft_cannot_be_copied():
+    """伺服器找不到草稿（重啟或逾時）時，報告仍是關鍵字原文，不能複製。"""
+    code = report_js()
+    finished = code[code.index("function finished()"):code.index("function renderDraft()")]
+    assert "!draft.lost" in finished
+    assert "draft.lost = true" in code
+
+
+def test_report_generate_guarded_while_running():
+    """產生中按 Ctrl+Enter 不可重複送出（每次都會佔用共用的 LLM 佇列）。"""
+    code = report_js()
+    gen = code[code.index("async function generate()"):code.index("async function poll(")]
+    assert 'if (el("generate").disabled) return' in gen
+
+
+def test_report_listeners_before_fields_fetch():
+    """欄位清單還沒載入時，輸入與按鈕也要能用。"""
+    code = report_js()
+    init = code[code.index("async function init()"):]
+    assert init.index('addEventListener("click", generate)') < init.index('request("/api/report/fields")')
+
+
+def test_report_clear_confirms_when_edited():
+    code = report_js()
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "edited" in clear and "window.confirm" in clear

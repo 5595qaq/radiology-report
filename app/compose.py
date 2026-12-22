@@ -42,6 +42,8 @@ class DraftParagraph(BaseModel):
     kind: Literal["lobe", "other"]
     title: Annotated[str, StringConstraints(max_length=200)] | None = None
     text: Text
+    # 草稿的來源；keywords／pending 是關鍵字原文（沒有肺葉），合併進 B、D 的肺段落時要加上肺葉標題
+    source: Literal["phrase", "llm", "keywords", "pending"] | None = None
 
 
 class ComposeRequest(BaseModel):
@@ -86,6 +88,14 @@ def _place(fmt: Format, group: str) -> tuple[str, str | None]:
     return "none", None
 
 
+def _line(p: DraftParagraph) -> str:
+    """合併成一段時的一行：關鍵字原文沒有寫肺葉，前面加上肺葉標題，否則看不出病灶在哪。"""
+    text = p.text.strip()
+    if p.kind == "lobe" and p.title and p.source in ("keywords", "pending"):
+        return f"{p.title}: {text}"
+    return text
+
+
 def compose(req: ComposeRequest) -> ReportResult:
     parsed = parse_keywords(req.keywords)
     if parsed.errors:
@@ -122,7 +132,7 @@ def compose(req: ComposeRequest) -> ReportResult:
                 paragraphs.append(Paragraph(title=OTHERS_TITLE, text="\n".join(p.text.strip() for p in items),
                                             group=group))
             elif place == "section":
-                sections[key] = "\n".join(p.text.strip() for p in items)
+                sections[key] = "\n".join(_line(p) for p in items)
                 normal = next(s.normal for s in fmt.sections if s.key == key)
                 if normal:
                     warnings.append(f"格式 {fmt.id} 的異常寫進「{next(s.title for s in fmt.sections if s.key == key)}」，"
