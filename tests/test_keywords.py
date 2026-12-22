@@ -273,3 +273,15 @@ def test_differential_ends_at_size_prev_or_status(value, items):
 def test_size_after_differential_is_current_not_prev():
     f = ok("格式: E\nRUL: GGO, R/O AIS, prev 3mm, now 6mm\n").findings[0]
     assert f.sizes == (Size("6", "mm"),) and f.prev_sizes == (Size("3", "mm"),)
+
+
+@pytest.mark.parametrize("name", ["both lungs", "Bil", "bilateral", "Lt lung", "right lung", "R't lung"])
+def test_whole_lung_name_suggests_lobes_or_other(name):
+    """模擬 Y1–Y3：兩側或整側肺沒有對應的名稱，錯誤訊息要提示改寫成多個肺葉或 other。"""
+    (e,) = parse_keywords(f"格式: E\n{name}: emphysema\n").errors
+    assert e.startswith("第 2 行：") and "RUL/RML/RLL" in e and "other" in e
+
+
+def test_c_r_o_groups_differential_like_r_o():
+    r = parse_keywords("格式: E\nother: x\nRUL: nodule 5mm, c/r/o meta, inflammation\n")
+    assert r.findings[0].items == ("nodule 5mm", "c/r/o meta, inflammation")

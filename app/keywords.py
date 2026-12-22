@@ -41,7 +41,7 @@ _ITEM_SEP = re.compile(r"[,，;；]")
 # 鑑別診斷（R/O infection, inflammation or metastasis）：從標記所在的項目起，後面以逗號接的診斷併成一項
 # （拆開後 LLM 會把其中一個寫成 suggested；反向測試 report_09）。遇到分號、大小、prev 或狀態詞
 # （stable、new、increased…、f/u）就結束，這些照舊各自成項
-_DIFFERENTIAL = re.compile(r"(?<![\w/])(?:r/o|rule\s+out|ddx|d/d|differential)(?![\w/])", re.IGNORECASE)
+_DIFFERENTIAL = re.compile(r"(?<![\w/])(?:c/r/o|r/o|rule\s+out|ddx|d/d|differential)(?![\w/])", re.IGNORECASE)
 _STATUS = re.compile(r"\b(?:prev|stable|unchanged|new|increas\w*|decreas\w*|progress\w*|regress\w*|response"
                      r"|resolv\w*|enlarg\w*|shrink\w*|follow\w*)\b|\bf/u\b", re.IGNORECASE)
 # 全形英數與符號（Ｕ+FF01–FF5E）與全形空白 → 半形。只用在名稱與「格式」「CMP」的值；肺葉、other、rec 的內容照原文
@@ -50,6 +50,9 @@ _LOBE_LIST = "、".join(LOBES.values())
 _CHINESE_LOBE = re.compile(r"[左右]?[上中下]葉|舌葉|肺葉")
 _NO_COLON = "名稱後面要加冒號，例如「RUL: nodule 5mm」"
 _UNKNOWN = f"無法辨識的項目，請用 格式、CMP、rec、other 或肺葉縮寫（{_LOBE_LIST}）"
+# 兩側或整側肺（both lungs、Bil、Lt lung…）沒有對應的名稱（模擬 Y1–Y3）
+_WHOLE_LUNG = re.compile(r"\b(?:both|bil\w*|lungs?)\b|^(?:r'?t|l'?t|right|left)\b", re.IGNORECASE)
+_WHOLE_LUNG_MESSAGE = "兩側或整側肺請寫成多個肺葉（例如「RUL/RML/RLL: …」），或寫在「other: 」後面"
 
 
 def _halfwidth(text: str) -> str:
@@ -137,6 +140,8 @@ def parse_keywords(text: str) -> ParsedKeywords:
             continue
         if _CHINESE_LOBE.search(key):
             errors.append(f"第 {n} 行：肺葉請用英文縮寫：{_LOBE_LIST}")
+        elif _WHOLE_LUNG.search(key):
+            errors.append(f"第 {n} 行：{_WHOLE_LUNG_MESSAGE}")
         else:
             errors.append(f"第 {n} 行：{_UNKNOWN}")
 

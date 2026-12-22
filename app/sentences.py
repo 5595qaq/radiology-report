@@ -134,8 +134,8 @@ INSTRUCTIONS = """You write parts of a chest CT report draft in English from a r
 Rules:
 1. Use only what the keywords say. Never add a location, side, lobe, segment, size, number, date, comparison (such as stable, new, increased or decreased), diagnosis or finding that is not in the keywords. Do not write normal findings.
 2. Copy every number and unit exactly as written in the keywords (for example 16.3mm becomes 16.3 mm). Do not convert units or round numbers.
-3. "prev" followed by a size is the size on the prior study. "R/O", "rule out", "DDx", "D/D" or "differential" followed by diagnoses is a differential diagnosis: list all of them together as possibilities (for example "differential diagnosis includes infection, inflammation or metastasis"); never write any of them as suggested, likely or confirmed.
-4. Write the single-letter side abbreviations R, Rt as "right" and L, Lt as "left" (for example L clavicle becomes left clavicle).
+3. "prev" followed by a size is the size on the prior study. "R/O", "c/r/o", "rule out", "DDx", "D/D" or "differential" followed by diagnoses is a differential diagnosis: list all of them together as possibilities, without the words R/O or rule out (for example "differential diagnosis includes infection, inflammation or metastasis"); never write any of them as suggested, likely or confirmed.
+4. Write the single-letter side abbreviations R, Rt as "right" and L, Lt as "left" (for example L clavicle becomes left clavicle). Do not leave the abbreviations R/O, c/r/o, s/o, D/D or f/u in the sentences; "s/o" means "suggestive of".
 5. Every keyword item must appear in at least one sentence. In "sources", list the ids of the keyword items each sentence is based on.
 6. Write the findings of each id separately, in short sentences, in the style of the examples.
 7. Write exactly one Impression item for each finding id, in the same order as the findings. Do not split one finding into several items. Each item lists its sources.
@@ -230,6 +230,10 @@ _LOCATION_TERMS = [
 ]
 _FINDING_TERMS = [
     ("ggo", r"\bGGOs?\b|\bground[- ]glass(?:\s+opacit(?:y|ies))?"),
+    # 肺腺癌前驅病灶是不同的診斷（模擬 R5：AIS 被寫成 minimally invasive adenocarcinoma）；要排在 malignancy 前面
+    ("aah", r"\bAAH\b|\batypical\s+adenomatous\s+hyperplasia\b"),
+    ("ais", r"\bAIS\b|\badenocarcinoma\s+in\s+situ\b"),
+    ("mia", r"\bMIA\b|\bminimally[- ]invasive(?:\s+adenocarcinoma)?\b"),
     ("nodule", r"\bnodul\w*"),
     ("mass", r"\bmass(?:es)?\b"),
     ("consolidation", r"\bconsolidat\w*"),
@@ -290,6 +294,12 @@ _ISSUES = {
 # 語氣逐項比對（句子只和它引用的關鍵字項目比），不放在 _ISSUES 的整段比對
 HEDGE_ADDED = "加了關鍵字沒有的判讀語氣（suspected、likely、unlikely 等）"
 HEDGE_DROPPED = "關鍵字的判讀語氣（likely、suspicious、unlikely 等）沒有寫出"
+ABBREVIATION_LEFT = "句子裡留著關鍵字的縮寫（R/O、c/r/o、s/o、f/u 等），請改成完整寫法"
+# LLM 照抄縮寫（模擬 H7：with c/r/o meta）或寫成 includes rule out …（模擬 R4）。s/p 醫師原文也常用，不算
+_LEFTOVER = re.compile(r"(?<![\w/])(?:c/r/o|r/o|s/o|d/d|f/u)(?![\w/])|\bDDx\b|\b(?:includes?|including)\s+rule\s+out\b",
+                       re.IGNORECASE)
+# GGN（ground-glass nodule）= GGO 類 + nodule，比對前先展開
+_GGN = re.compile(r"\bGGNs?\b", re.IGNORECASE)
 NO_SOURCE = "沒有對應的關鍵字"
 WRONG_SOURCE = "對應的關鍵字不在這一段"
 
@@ -355,6 +365,7 @@ def extract(text: str, keyword: bool = False) -> Facts:
     facts.lobes |= find_lobes(text)
     facts.sides |= find_sides(text, letters=keyword)
 
+    text = _GGN.sub("ground-glass nodule", text)
     for name, kind, pattern in _TERMS:
         for m in list(pattern.finditer(text)):
             getattr(facts, kind).add(name)
@@ -376,7 +387,10 @@ def _allowed(texts: list[str], lobes: set[str], cmp_date: str | None) -> Facts:
 
 def check_text(text: str, allowed: Facts) -> list[str]:
     found = extract(text)
-    return [_ISSUES[name] for name in _ISSUES if getattr(found, name) - getattr(allowed, name)]
+    issues = [_ISSUES[name] for name in _ISSUES if getattr(found, name) - getattr(allowed, name)]
+    if _LEFTOVER.search(text):
+        issues.append(ABBREVIATION_LEFT)
+    return issues
 
 
 # ---------- 解析 LLM 輸出並比對 ----------
@@ -486,8 +500,18 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
         impression.append((key, frozenset(uids), set(items), ImpressionItem(text, "llm", tuple(issues))))
 
     checked_imp = []
-    for key, _, items, item in impression:   # 合併後才看語氣：拆開的第二句可能才寫 likely
-        if dropped(extract(item.text).certainty, items):
+    certs = [extract(item.text).certainty for _, _, _, item in impression]
+    flagged = [dropped(c, items) for c, (_, _, items, _) in zip(certs, impression)]
+    # 有語氣的關鍵字項目沒有任何 Impression 條目引用，也沒寫出同類語氣（模擬 R4：漏掉 rule out malignancy）：
+    # 標在該段最後一條
+    cited_all = set().union(*(items for _, _, items, _ in impression))
+    for uid in covered:
+        entries = [n for n, (_, u, _, _) in enumerate(impression) if uid in u]
+        written = set().union(*(certs[n] for n in entries))
+        if any(item_cert[i.id] - written for i in by_id[uid].items if i.id not in cited_all):
+            flagged[entries[-1]] = True
+    for (key, _, _, item), drop in zip(impression, flagged):   # 合併後才看語氣：拆開的第二句可能才寫 likely
+        if drop:
             item = ImpressionItem(item.text, item.source, item.issues + (HEDGE_DROPPED,))
         checked_imp.append((key, item))
     return _Checked(sentences, uncovered, checked_imp, covered)
@@ -530,13 +554,28 @@ def plan_sentences(parsed: ParsedKeywords) -> SentencePlan:
     """parsed 必須沒有錯誤。"""
     phrases = apply_phrases(parsed)
     units = tuple(build_units(parsed))
+    warnings = _other_lobe_warnings(parsed)
     if not units:
-        return SentencePlan(parsed, phrases, units, None)
+        return SentencePlan(parsed, phrases, units, None, warnings)
     prompt = build_prompt(list(units), parsed.cmp_date)
     if len(units) > MAX_LLM_UNITS or len(prompt) > MAX_PROMPT_CHARS:
         return SentencePlan(parsed, phrases, units, None,
-                            (f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文",))
-    return SentencePlan(parsed, phrases, units, prompt)
+                            warnings + (f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文",))
+    return SentencePlan(parsed, phrases, units, prompt, warnings)
+
+
+def _other_lobe_warnings(parsed: ParsedKeywords) -> tuple[str, ...]:
+    """肺葉那一行的內容又寫了別的肺葉（模擬 R3：RML: …; LUL: 3mm nodule），句子會放進錯的段落，
+    逐句比對也因為關鍵字有寫而不標示。只提醒，不擋。Lingula 屬於 LUL，互相不算。"""
+    warnings = []
+    for f in parsed.findings:
+        own = set(f.lobes)
+        if own & {"LUL", "Lingula"}:
+            own |= {"LUL", "Lingula"}
+        extra = sorted(find_lobes(" ".join(f.items)) - own)
+        if extra:
+            warnings.append(f"「{'/'.join(f.lobes)}」那一行寫了其他肺葉（{'、'.join(extra)}），不同肺葉請分開寫一行")
+    return tuple(warnings)
 
 
 LLM_NOT_CONFIGURED = "LLM 未設定，異常句已放入關鍵字原文"

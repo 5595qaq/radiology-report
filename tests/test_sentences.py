@@ -598,3 +598,87 @@ def test_certainty_is_compared_per_cited_item():
 def test_fullwidth_question_and_abbreviations_are_hedges(keywords, sentence):
     findings, imp = _items_run(keywords, [(sentence, ["F1.1", "F1.2"])], [(sentence, ["F1.1", "F1.2"])])
     assert HEDGE_ADDED not in findings[0] and HEDGE_DROPPED not in findings[0]
+
+
+# ---------- 醫師輸入模擬第二輪（2026/12/23） ----------
+
+from app.sentences import ABBREVIATION_LEFT   # noqa: E402
+
+
+def test_ggn_abbreviation_means_ground_glass_nodule():
+    """GGN 寫成 ground-glass nodule 不是加了發現（模擬 W1 誤報）。"""
+    findings, imp = _lobe("GGN 6mm, stable", ["A ground-glass nodule measuring 6 mm is stable."],
+                          "Stable ground-glass nodule, 6 mm.")
+    assert findings == [()] and imp == ()
+
+
+@pytest.mark.parametrize("sentence, flagged", [
+    ("Differential diagnosis includes atypical adenomatous hyperplasia or adenocarcinoma in situ.", False),
+    ("Differential diagnosis includes AAH or AIS.", False),
+    # 模擬 R5：AIS 被寫成 minimally invasive adenocarcinoma，是不同的診斷
+    ("Differential diagnosis includes atypical adenomatous hyperplasia or minimally invasive adenocarcinoma.", True),
+])
+def test_ais_and_mia_are_different_findings(sentence, flagged):
+    findings, _ = _items_run("GGO 7mm, D/D AAH, AIS", [(sentence, ["F1.1", "F1.2"])],
+                             [(sentence, ["F1.1", "F1.2"])])
+    assert ("出現關鍵字沒有的發現或判讀" in findings[0]) is flagged
+
+
+@pytest.mark.parametrize("sentence", [
+    "A mediastinal lymph node measuring 1.2 cm with c/r/o meta.",      # 模擬 H7
+    "Differential diagnosis includes rule out malignancy.",            # 模擬 R4
+    "The nodule, R/O metastasis.",
+    "Follow-up, f/u in 3 months.",
+    "Opacity, s/o infection.",
+])
+def test_abbreviation_left_in_sentence_is_flagged(sentence):
+    findings, imp = _items_run("nodule 6mm, R/O meta", [(sentence, ["F1.1", "F1.2"])], [(sentence, ["F1.1", "F1.2"])])
+    assert ABBREVIATION_LEFT in findings[0] and ABBREVIATION_LEFT in imp[0]
+
+
+def test_expanded_abbreviations_are_not_flagged():
+    sentence = "Status post lobectomy; s/p VATS. Differential diagnosis includes metastasis; rule out malignancy is advised."
+    findings, _ = _items_run("nodule 6mm, R/O meta", [("A 6 mm nodule. Differential diagnosis includes metastasis.",
+                                                        ["F1.1", "F1.2"])], [("x", ["F1.1"])])
+    assert ABBREVIATION_LEFT not in findings[0]
+    from app.sentences import _LEFTOVER
+    assert not _LEFTOVER.search("s/p VATS, status post lobectomy, rule out")
+
+
+def test_impression_dropping_a_differential_is_flagged():
+    """模擬 R4：Impression 只引用大小與變化，漏掉 rule out malignancy，也要標示。"""
+    findings, imp = _items_run("nodule 6mm, rule out malignancy, prev 4mm, increased",
+                               [("A nodule measuring 6 mm.", ["F1.1"]),
+                                ("Malignancy cannot be excluded.", ["F1.2"]),
+                                ("Previously 4 mm, increased.", ["F1.3", "F1.4"])],
+                               [("Nodule, 6 mm, increased from 4 mm.", ["F1.1", "F1.3", "F1.4"])])
+    assert HEDGE_DROPPED in imp[0]
+    assert not any(HEDGE_DROPPED in f for f in findings)
+
+
+def test_impression_with_differential_not_cited_but_written_is_not_flagged():
+    findings, imp = _items_run("nodule 6mm, R/O meta",
+                               [("A nodule measuring 6 mm. Differential diagnosis includes metastasis.", ["F1.1", "F1.2"])],
+                               [("Nodule, 6 mm; differential diagnosis includes metastasis.", ["F1.1"])])
+    assert HEDGE_DROPPED not in imp[0]
+
+
+def test_prompt_lists_c_r_o_and_forbids_rule_out_wording():
+    text = "格式: E\nRUL: nodule 5mm, c/r/o meta\n"
+    llm = FakeLLM(reply({"F1": [("x", ["F1.1", "F1.2"])]}, [("x", ["F1.1"])]))
+    run(text, llm)
+    prompt = llm.prompts[0]
+    assert '"c/r/o"' in prompt and "without the words" in prompt
+
+
+@pytest.mark.parametrize("line, warned", [
+    ("RML: nodule 8mm, R/O meta; LUL: 3mm nodule", True),        # 模擬 R3
+    ("RLL: nodule 5mm, near the right middle lobe", True),
+    ("LUL: nodule 5mm in the lingula", False),                   # Lingula 屬於 LUL
+    ("RUL/RML: multiple nodules", False),
+    ("RUL: nodule 5mm", False),
+])
+def test_other_lobe_inside_content_is_warned(line, warned):
+    from app.sentences import plan_sentences
+    plan = plan_sentences(parsed(f"格式: E\n{line}\n"))
+    assert any("其他肺葉" in w for w in plan.warnings) is warned
