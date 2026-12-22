@@ -216,3 +216,14 @@ def test_report_pick_format_rewrites_existing_format_line():
     code = report_js()
     pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
     assert "FORMAT_LINE" in pick and "replace(FORMAT_LINE" in pick
+
+
+def test_report_picker_review_fixes():
+    """code review：清除後同步格式選項；不搶焦點（鍵盤切換）；刪掉多出來的格式行；與後端一樣只看同一行；載入失敗停用範例。"""
+    code = report_js()
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "syncPicker()" in clear
+    pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
+    assert ".focus()" not in pick and "FORMAT_LINES" in pick
+    assert "[ \\t]*([A-Ea-e])" in code
+    assert 'el("insert-example").disabled = true' in code

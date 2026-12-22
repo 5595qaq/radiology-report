@@ -19,6 +19,7 @@
   let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
   let formatInfo = {};        // 格式 → {id, name, example, phrases}（/api/report/options）
   const FORMAT_LINE = /^[ \t]*格式[ \t]*[:：].*$/m;
+  const FORMAT_LINES = /^[ \t]*格式[ \t]*[:：].*$/gm;
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
@@ -60,7 +61,7 @@
   }
 
   function formatOf(text) {
-    const m = text.match(/^\s*格式\s*[:：]\s*([A-Ea-e])\s*$/m);
+    const m = text.match(/^[ \t]*格式[ \t]*[:：][ \t]*([A-Ea-e])[ \t]*$/m);   // 與後端相同：只看同一行
     return m ? m[1].toUpperCase() : null;
   }
 
@@ -105,13 +106,17 @@
   }
 
   function pickFormat(id) {
-    // 已有「格式:」那一行就改寫，沒有才加在最前面，不會出現兩行格式
+    // 已有「格式:」那一行就改寫（多出來的格式行一併刪掉），沒有才加在最前面，不會出現兩行格式。
+    // 不搶焦點：用鍵盤方向鍵切換格式時，每一步都會觸發 change
     const text = el("keywords").value;
-    el("keywords").value = FORMAT_LINE.test(text)
-      ? text.replace(FORMAT_LINE, `格式: ${id}`)
-      : `格式: ${id}\n${text}`;
+    if (FORMAT_LINE.test(text)) {
+      let first = true;
+      el("keywords").value = text.replace(FORMAT_LINES, () => (first ? (first = false, `格式: ${id}`) : "\u0000"))
+        .replace(/\u0000(\r?\n)?/g, "");
+    } else {
+      el("keywords").value = `格式: ${id}\n${text}`;
+    }
     onKeywordsInput();
-    el("keywords").focus();
   }
 
   function syncPicker() {
@@ -447,6 +452,7 @@
     el("generate").disabled = false;
     renderDraft();
     resetReport();
+    syncPicker();                      // 關鍵字清空：格式選項與句型說明一起清掉
   }
 
   async function init() {
@@ -506,7 +512,9 @@
     // 格式與欄位最後才載入：載入前輸入與按鈕已可使用，載入後依目前的格式補上
     const data = await request("/api/report/options");
     if (data.errors) {
-      showList("keyword-errors", ["無法載入報告格式，請重新整理頁面"]);
+      // 沒有格式選項：請醫師直接在關鍵字寫「格式:」，範例按鈕停用
+      showList("keyword-errors", ["無法載入報告格式，請重新整理頁面，或在關鍵字第一行直接寫「格式: A」（A–E）"]);
+      el("insert-example").disabled = true;
       return;
     }
     renderOptions(data);
