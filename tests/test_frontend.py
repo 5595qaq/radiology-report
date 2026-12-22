@@ -238,3 +238,11 @@ def test_lung_form_text_inputs():
     fill = code[code.index("function fillForm("):code.index("// ---------- 預覽")]
     for field in ("protocol", "location_other", "other_findings"):
         assert field in read and field in fill
+
+
+def test_report_fields_show_example_and_usage():
+    """格式欄位旁的範例與「報告中會寫成」一直看得到（不只放在 placeholder）。"""
+    code = report_js()
+    render = code[code.index("function renderFields()"):code.index("// ---------- 格式選擇與關鍵字寫法")]
+    assert "f.example" in render and "f.usage" in render
+    assert "field-hint" in render

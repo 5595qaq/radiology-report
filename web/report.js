@@ -78,7 +78,20 @@
       input.name = f.name;
       input.autocomplete = "off";
       input.value = fieldValues[f.name] || "";
-      label.append(f.label, input);
+      input.placeholder = `例：${f.example}`;
+      // 範例與「報告中會寫成」一直看得到（placeholder 一打字就消失）
+      const hint = document.createElement("div");
+      hint.className = "field-hint";
+      const example = document.createElement("code");
+      example.textContent = f.example;
+      hint.append("例：", example);
+      for (const usage of f.usage) {
+        const line = document.createElement("div");
+        line.className = "field-usage";
+        line.textContent = `報告中：${usage}`;
+        hint.appendChild(line);
+      }
+      label.append(f.label, input, hint);
       return label;
     }));
   }

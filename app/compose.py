@@ -32,6 +32,16 @@ FIELD_LABELS = {
     "clinical_info": "CLINICAL INFORMATION",
     "stable_items": "Comparison 中穩定的項目",
 }
+# 畫面欄位旁的範例：取自醫師範例報告（report_01、02、04）的寫法。
+FIELD_EXAMPLES = {
+    "primary_cancer": "Adenocarcinoma of sigmoid colon s/p",
+    "primary_cancer_short": "colon cancer",
+    "clinical_info": "abnormal GGO over chest CT",
+    "stable_items": "focal interlobular thickening and surgical stitch retention",
+}
+# 「報告中會寫成」套入範例時，由關鍵字帶入的欄位用的示範值
+_KEYWORD_EXAMPLES = {"cmp_date": "2023/12/18", "months": "3"}
+
 # 畫面「插入範例」的關鍵字（不含「格式:」那一行）；不是醫師原文，只示範寫法。
 # 測試確認每個範例解析沒有錯誤、可以組合出報告（tests/test_compose.py）。
 FORMAT_EXAMPLES = {
@@ -89,12 +99,33 @@ def input_fields(format_id: str) -> list[str]:
 _MESSAGE_LABELS = {**FIELD_LABELS, "cmp_date": "CMP", "months": "rec 的追蹤月數"}
 
 
+def _usage(fmt: Format, name: str) -> list[str]:
+    """欄位在報告中的位置：設定檔的醫師原文句子套入範例（與實際輸出一致）；單獨一行的標頭只說明在哪個標題下。"""
+    places = [(title, text) for title, text in fmt.headers]
+    places += [(s.title, s.template) for s in fmt.sections if s.template]
+    if fmt.all_normal:
+        places.append(("Impression（全部正常時）", fmt.all_normal))
+    if fmt.recommendation:
+        places.append(fmt.recommendation)
+    examples = {**FIELD_EXAMPLES, **_KEYWORD_EXAMPLES}
+    out = []
+    for title, text in places:
+        if f"{{{name}}}" not in text:
+            continue
+        if text.strip() == f"{{{name}}}":
+            out.append(f"印在報告最上面「{title}:」的下一行" if title else "印在報告最上面")
+        else:
+            out.append(f"{title}：{text.format_map(examples)}")
+    return out
+
+
 def options() -> dict:
     """畫面用：各格式的名稱（設定檔原文）、要另外填的欄位、範例、常見句型寫法，以及肺葉縮寫。"""
     from app.phrases import LOBE_NAMES, PHRASE_EXAMPLES   # phrases 依賴 formats，放在函式內避免循環匯入
     return {
         "formats": [{"id": f, "name": FORMATS[f].name,
-                     "fields": [{"name": n, "label": FIELD_LABELS[n]} for n in input_fields(f)],
+                     "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES[n],
+                                 "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],
         "lobes": [{"abbr": k, "name": v} for k, v in LOBE_NAMES.items()],

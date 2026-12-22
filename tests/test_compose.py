@@ -280,3 +280,41 @@ def test_api_compose_with_lung_form():
     assert body["errors"] == []
     assert "Imaging Report Form for the Lung Cancer" in body["text"]
     assert body["chars"] == len(body["text"].replace("\r\n", "\n"))
+
+
+# ---------- 欄位的範例與「報告中會寫成」（畫面提示） ----------
+
+def test_every_field_has_example_and_usage():
+    body = client.get("/api/report/options").json()
+    for f in body["formats"]:
+        for field in f["fields"]:
+            assert field["example"], field["name"]
+            assert field["usage"], field["name"]
+            for usage in field["usage"]:
+                assert "{" not in usage and "}" not in usage
+
+
+def test_usage_is_config_sentence_with_example_filled_in():
+    """「報告中會寫成」由設定檔的醫師原文句子套入範例產生，與實際輸出一致。"""
+    from app.compose import FIELD_EXAMPLES
+    body = client.get("/api/report/options").json()
+    fields = {x["name"]: x for f in body["formats"] for x in f["fields"]}
+    stable = fields["stable_items"]
+    assert stable["example"] == FIELD_EXAMPLES["stable_items"]
+    assert any(f"the {stable['example']} appear stable" in u for u in stable["usage"])
+    short = fields["primary_cancer_short"]
+    assert any(f"as indicated for {short['example']}." in u for u in short["usage"])
+    assert any("No evidence of pulmonary metastases" in u for u in short["usage"])
+    # 單獨一行的標頭欄位：說明印在哪個標題下
+    assert fields["primary_cancer"]["usage"] == ["印在報告最上面「Clinic information:」的下一行"]
+    assert fields["clinical_info"]["usage"] == ["印在報告最上面「CLINICAL INFORMATION:」的下一行"]
+
+
+def test_field_examples_compose_into_report_verbatim():
+    """範例照填進去，產生的報告確實包含「報告中會寫成」的句子。"""
+    from app.compose import FIELD_EXAMPLES
+    body = client.get("/api/report/options").json()
+    usages = {x["name"]: x["usage"] for f in body["formats"] for x in f["fields"]}
+    text = ok("格式: B\n", fields={n: FIELD_EXAMPLES[n] for n in input_fields("B")})
+    for usage in usages["primary_cancer_short"]:
+        assert usage.split("：", 1)[1] in text
