@@ -180,8 +180,8 @@ def test_other_findings_blank_lines_and_trailing_lines():
     (dict(location={"Other"}, location_other="a\r\nb"), "Location Other 不可換行"),
     (dict(other_findings="x\n= = = = = =\ny"), "Other findings 不可包含勾選表的分隔線或標題"),
     (dict(other_findings="Imaging Report Form for the Lung Cancer 肺癌"), "Other findings 不可包含勾選表的分隔線或標題"),
-    (dict(protocol="x" * 201), None),
-    (dict(other_findings="x" * 2001), None),
+    (dict(protocol="x" * 1001), None),
+    (dict(other_findings="x" * 4001), None),
 ])
 def test_text_field_validation(update, message):
     with pytest.raises(ValidationError) as exc:
@@ -193,3 +193,11 @@ def test_text_field_validation(update, message):
 def test_other_checked_without_text_prints_blank():
     form = LungForm(**{**SAMPLE_FORM.model_dump(), "location": {"Other"}})
     assert lines_of(form)[5].endswith("■Other: ____ ")
+
+
+def test_tnm_in_doctor_text_not_replaced():
+    """code review：醫師的文字裡出現 {tnm} 不可被換成分期，只換模板的 IMP 行。"""
+    form = LungForm(**{**SAMPLE_FORM.model_dump(), "protocol": "see {tnm}", "other_findings": "{tnm} x"})
+    lines = lines_of(form)
+    assert "   Imaging Protocol: see {tnm} " in lines and "  {tnm} x" in lines
+    assert lines[-1] == "Lung cancer, preliminary imaging staging T4N2bM1c1, stage IVB (AJCC 9th edition)."

@@ -82,8 +82,9 @@ _SIZE_RE = re.compile(r"[0-9]+(\.[0-9]+)?")
 FORM_TITLE = "Imaging Report Form for the Lung Cancer 肺癌"
 FORM_SEP = "= = = = = ="
 OTHER_INDENT = "  "          # 模板「6. Other findings:」下那一行；醫師的文字接在這兩格空白後
-MAX_LINE_TEXT = 200          # Imaging Protocol、Location Other
-MAX_OTHER_FINDINGS = 2000
+# 上限放寬到實際不會遇到：修訂分期要能讀入以前照抄、不檢查長度的原勾選表
+MAX_LINE_TEXT = 1000         # Imaging Protocol、Location Other
+MAX_OTHER_FINDINGS = 4000    # 與一份報告的上限相同
 
 
 def _single_line(value: str | None, label: str) -> str | None:
@@ -362,7 +363,10 @@ def _render(form: LungForm, tnm: str, stage: str | None) -> str:
     if stage is not None and stage not in STAGE_GROUPS:
         raise ValueError("IMP 的總分期無法辨識")
     imp = imp_staging(tnm, stage)
-    return CRLF.join(line.replace("{tnm}", imp) for line in fill_template(form))
+    lines = fill_template(form)
+    # 只換分隔線之後（模板的 IMP 行）的 {tnm}：醫師的文字都在分隔線之前（Other findings 不可包含分隔線）
+    sep = lines.index(FORM_SEP)
+    return CRLF.join(lines[:sep + 1] + [line.replace("{tnm}", imp) for line in lines[sep + 1:]])
 
 
 _PROTOCOL_LINE, _LOCATION_LINE = (i for i, line in enumerate(TEMPLATE_LINES) if BLANK in line)

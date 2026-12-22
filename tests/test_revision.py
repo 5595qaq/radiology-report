@@ -363,3 +363,16 @@ def test_revised_text_fields_can_be_edited():
     assert "6. Other findings:\r\n  New pleural effusion.\r\n= = = = = =" in top
     assert "   Imaging Protocol: contrast-enhanced \r\n" in bottom   # 原版照原樣
     assert "  Old TB in RUL." in bottom
+
+
+def test_long_other_findings_in_original_still_parsed():
+    """code review：原版 Other findings 很長（以前照抄不檢查長度）仍要能讀入。"""
+    long = "  " + "x" * 2500
+    parsed = parse_form(ORIGINAL_TEXT.replace(OTHER, f"6. Other findings:\r\n{long}\r\n"))
+    assert parsed.errors == ()
+    assert parsed.form.other_findings == "x" * 2500
+
+
+def test_too_long_original_text_reports_specific_error():
+    parsed = parse_form(ORIGINAL_TEXT.replace(OTHER, "6. Other findings:\r\n  " + "x" * 4001 + "\r\n"))
+    assert parsed.errors == ("原勾選表手寫的文字太長（Other findings 上限 4000 字、其他欄位 1000 字），請先縮短再貼上",)

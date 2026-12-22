@@ -16,7 +16,8 @@ from app.checks import MAX_CHARS, char_count
 from pydantic import ValidationError
 
 from app.lung_form import (
-    BLANK, CHECKED, CRLF, OPTIONS, OTHER_INDENT, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm,
+    BLANK, CHECKED, CRLF, MAX_LINE_TEXT, MAX_OTHER_FINDINGS, OPTIONS, OTHER_INDENT, TEMPLATE_LINES, UNCHECKED,
+    FormResult, LungForm,
     fill_template, generate,
 )
 
@@ -154,6 +155,18 @@ def parse_form(text: str) -> ParsedForm:
     if other != list(_BLANK_OTHER):
         # 去掉模板的兩格空白（產生時會加回），其餘照寫
         data["other_findings"] = "\n".join(_strip_indent(line) for line in other)
+    texts = {k: data.pop(k) for k in ("protocol", "location_other", "other_findings") if k in data}
+    try:
+        LungForm(**data, **texts)
+    except ValidationError:
+        try:
+            LungForm(**data)
+        except ValidationError:
+            pass                      # 勾選本身就有問題：下面照原本的錯誤回報
+        else:
+            return _fail(f"原勾選表手寫的文字太長（Other findings 上限 {MAX_OTHER_FINDINGS} 字、"
+                         f"其他欄位 {MAX_LINE_TEXT} 字），請先縮短再貼上")
+    data.update(texts)
     try:
         form = LungForm(**data)
     except ValidationError:
