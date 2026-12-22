@@ -555,3 +555,46 @@ def test_question_mark_in_keyword_counts_as_hedge():
     result = run(text, llm)
     assert not any(i in (HEDGE_ADDED, HEDGE_DROPPED) for p in result.paragraphs for s in p.sentences for i in s.issues)
     assert not any(i in (HEDGE_ADDED, HEDGE_DROPPED) for i in result.impression[0].issues)
+
+
+# code review：相反的判讀、逐項比對、全形問號、縮寫
+def _items_run(keywords: str, findings: list[tuple[str, list[str]]], impression: list[tuple[str, list[str]]]):
+    llm = FakeLLM(reply({"F1": findings}, impression))
+    result = run(f"格式: E\nRLL: {keywords}\n", llm)
+    return [s.issues for s in result.paragraphs[0].sentences], [i.issues for i in result.impression]
+
+
+def test_reversed_judgement_is_flagged():
+    findings, imp = _items_run("nodule 6mm, malignancy unlikely",
+                               [("A 6 mm nodule, likely malignant.", ["F1.1", "F1.2"])],
+                               [("Nodule, 6 mm, likely malignant.", ["F1.1", "F1.2"])])
+    assert HEDGE_ADDED in findings[0] and HEDGE_DROPPED in findings[0]
+    assert HEDGE_ADDED in imp[0] and HEDGE_DROPPED in imp[0]
+
+
+def test_unlikely_kept_is_not_flagged():
+    findings, imp = _items_run("nodule 6mm, malignancy unlikely",
+                               [("A 6 mm nodule; malignancy is unlikely.", ["F1.1", "F1.2"])],
+                               [("Nodule, 6 mm, malignancy unlikely.", ["F1.1", "F1.2"])])
+    assert findings == [()] and imp == [()]
+
+
+def test_certainty_is_compared_per_cited_item():
+    """一段有 likely meta 與 GGO：meta 寫成肯定、GGO 加了 suspicious，兩句都要標示。"""
+    findings, _ = _items_run("nodule 6mm, likely meta, GGO 5mm",
+                             [("A 6 mm metastatic nodule.", ["F1.1", "F1.2"]),
+                              ("A 5 mm GGO, suspicious for inflammation.", ["F1.3"])],
+                             [("Nodule 6 mm, likely metastasis; GGO 5 mm.", ["F1.1", "F1.2", "F1.3"])])
+    assert HEDGE_DROPPED in findings[0]
+    assert HEDGE_ADDED in findings[1]
+
+
+@pytest.mark.parametrize("keywords, sentence", [
+    ("osteoblastic lesion, bone meta？", "An osteoblastic lesion, possible bone metastasis."),
+    ("GGO 8mm, s/o inflammation", "An 8 mm GGO suggestive of inflammation."),
+    ("consolidation, infection vs inflammation", "Consolidation; differential diagnosis includes infection or inflammation."),
+    ("nodule, c/r/o meta", "A nodule; metastasis cannot be excluded."),
+])
+def test_fullwidth_question_and_abbreviations_are_hedges(keywords, sentence):
+    findings, imp = _items_run(keywords, [(sentence, ["F1.1", "F1.2"])], [(sentence, ["F1.1", "F1.2"])])
+    assert HEDGE_ADDED not in findings[0] and HEDGE_DROPPED not in findings[0]

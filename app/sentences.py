@@ -269,10 +269,14 @@ _UNCERTAIN = (r"\bsuspect\w*|\bsuspici\w*|\b(?:un)?likely\b|\bprobabl[ey]\b|\bpo
               r"|\bmay\s+(?:represent|be|reflect|indicate)\b|\bmight\b|\bcould\s+(?:represent|be)\b"
               r"|\bcannot\s+be\s+(?:excluded|ruled\s+out)\b|\bnot\s+(?:be\s+)?excluded\b"
               r"|(?<![\w/])(?:R/O|D/D)(?![\w/])|\brule\s+out\b|\bdifferential\b|\bDDx\b|\bfavou?r\w*"
-              r"|\bconcern\w*|\bworrisome\b|\bpresum\w*|\bpotential\w*|\?|疑似|懷疑|可能")
+              r"|\bconcern\w*|\bworrisome\b|\bpresum\w*|\bpotential\w*|[?？]|疑似|懷疑|可能"
+              r"|(?<![\w/])(?:s/o|c/r/o)(?![\w/])|\bvs\b\.?|\bversus\b")
+# 否定的判斷（unlikely）另成一類，先比對並清空，likely 與 unlikely 互換才會被標示
+_UNLIKELY = r"\bunlikely\b|\bless\s+likely\b|\bnot\s+(?:likely|suspicious|suspected)\b|\bimprobabl[ey]\b"
 _TERMS = [(name, "location", re.compile(p, re.IGNORECASE)) for name, p in _LOCATION_TERMS]
 _TERMS += [(name, "finding", re.compile(p, re.IGNORECASE)) for name, p in _FINDING_TERMS]
-_TERMS += [("uncertain", "certainty", re.compile(_UNCERTAIN, re.IGNORECASE))]
+_TERMS += [("unlikely", "certainty", re.compile(_UNLIKELY, re.IGNORECASE)),
+           ("uncertain", "certainty", re.compile(_UNCERTAIN, re.IGNORECASE))]
 
 _ISSUES = {
     "sizes": "出現關鍵字沒有的大小",
@@ -282,10 +286,10 @@ _ISSUES = {
     "sides": "出現關鍵字沒有的左右側",
     "location": "出現關鍵字沒有的部位",
     "finding": "出現關鍵字沒有的發現或判讀",
-    "certainty": "加了關鍵字沒有的不確定語氣（suspected、likely 等）",
 }
-HEDGE_ADDED = _ISSUES["certainty"]
-HEDGE_DROPPED = "關鍵字的不確定語氣（likely、suspicious 等）沒有寫出"
+# 語氣逐項比對（句子只和它引用的關鍵字項目比），不放在 _ISSUES 的整段比對
+HEDGE_ADDED = "加了關鍵字沒有的判讀語氣（suspected、likely、unlikely 等）"
+HEDGE_DROPPED = "關鍵字的判讀語氣（likely、suspicious、unlikely 等）沒有寫出"
 NO_SOURCE = "沒有對應的關鍵字"
 WRONG_SOURCE = "對應的關鍵字不在這一段"
 
@@ -402,6 +406,17 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
     allowed = {u.id: _allowed([i.text for i in u.items] + [u.location or ""], set(u.lobes), cmp_date)
                for u in units}
 
+    item_cert = {i.id: extract(i.text, keyword=True).certainty for u in units for i in u.items}
+
+    def tone(text: str, cited_items: list[str], fallback: set[str]) -> tuple[set[str], list[str]]:
+        """句子的語氣類別，與加了的提醒（比對引用的項目；沒有引用時比對 fallback）。"""
+        cert = extract(text).certainty
+        base = set().union(*(item_cert[x] for x in cited_items)) if cited_items else fallback
+        return cert, [HEDGE_ADDED] if cert - base else []
+
+    def dropped(cert: set[str], cited_items) -> bool:
+        return bool(set().union(*(item_cert[x] for x in cited_items), set()) - cert)
+
     sentences: dict[str, list[Sentence]] = {}
     cited: dict[str, set[str]] = {u.id: set() for u in units}
     findings = output.get("findings") if isinstance(output, dict) else None
@@ -410,6 +425,8 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
         if not isinstance(uid, str) or uid not in by_id or uid in sentences:
             continue
         out: list[Sentence] = []
+        certs: list[set[str]] = []
+        cites: dict[str, list[int]] = {}           # 項目 id → 引用它的句子
         raw = entry.get("sentences")
         for s in raw if isinstance(raw, list) else []:
             text = _clean(s.get("text")) if isinstance(s, dict) else None
@@ -423,51 +440,57 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
             elif len(own) < len(sources):
                 issues.append(WRONG_SOURCE)
             cited[uid].update(own)
-            out.append(Sentence(text, tuple(issues)))
+            cert, added = tone(text, own, allowed[uid].certainty)
+            for x in own:
+                cites.setdefault(x, []).append(len(out))
+            certs.append(cert)
+            out.append(Sentence(text, tuple(issues + added)))
         if out:
-            if _hedged(allowed[uid]) and not any(_hedged(extract(x.text)) for x in out):
-                out[-1] = Sentence(out[-1].text, out[-1].issues + (HEDGE_DROPPED,))
+            # 關鍵字項目的語氣要出現在引用它的句子裡；漏了就標在最後一句引用它的句子
+            for x, idxs in cites.items():
+                if dropped(set().union(*(certs[n] for n in idxs)), [x]):
+                    n = idxs[-1]
+                    if HEDGE_DROPPED not in out[n].issues:
+                        out[n] = Sentence(out[n].text, out[n].issues + (HEDGE_DROPPED,))
             sentences[uid] = out
 
     uncovered = [uid for uid in sentences if cited[uid] != {i.id for i in by_id[uid].items}]
 
-    impression: list[tuple[tuple, frozenset[str], ImpressionItem]] = []   # (排序鍵, 引用的單位 id, 項目)
+    impression: list[tuple[tuple, frozenset[str], set[str], ImpressionItem]] = []   # (排序鍵, 單位 id, 引用的項目, 項目)
     covered: set[str] = set()
     raw_imp = output.get("impression") if isinstance(output, dict) else None
     for s in raw_imp if isinstance(raw_imp, list) else []:
         text = _clean(s.get("text")) if isinstance(s, dict) else None
         if text is None:
             continue
-        uids = {item_unit[x] for x in _sources(s.get("sources")) if x in item_unit}
+        items = [x for x in _sources(s.get("sources")) if x in item_unit]
+        uids = {item_unit[x] for x in items}
         scope = [by_id[x] for x in sorted(uids)] or units
         context = Facts()
         for u in scope:
             context |= allowed[u.id]
-        issues = check_text(text, context)
+        issues = check_text(text, context) + tone(text, items, context.certainty)[1]
         if not uids:
             issues.append(NO_SOURCE)
         covered |= uids
         # 同一段發現被拆成多條（prompt 規則 7 要求一條，模型不一定照做）：併進第一條，標示一併保留
         if len(uids) == 1:
-            first = next((n for n, (_, u, _) in enumerate(impression) if u == frozenset(uids)), None)
+            first = next((n for n, (_, u, _, _) in enumerate(impression) if u == frozenset(uids)), None)
             if first is not None:
-                key, u, prev = impression[first]
-                impression[first] = (key, u, ImpressionItem(f"{prev.text} {text}", "llm",
-                                                             tuple(dict.fromkeys(prev.issues + tuple(issues)))))
+                key, u, prev_items, prev = impression[first]
+                impression[first] = (key, u, prev_items | set(items),
+                                     ImpressionItem(f"{prev.text} {text}", "llm",
+                                                    tuple(dict.fromkeys(prev.issues + tuple(issues)))))
                 continue
         key = min((by_id[x].order for x in uids), default=(9, 0))
-        impression.append((key, frozenset(uids), ImpressionItem(text, "llm", tuple(issues))))
+        impression.append((key, frozenset(uids), set(items), ImpressionItem(text, "llm", tuple(issues))))
 
     checked_imp = []
-    for key, uids, item in impression:   # 合併後才看語氣：拆開的第二句可能才寫 likely
-        if any(_hedged(allowed[u]) for u in uids) and not _hedged(extract(item.text)):
+    for key, _, items, item in impression:   # 合併後才看語氣：拆開的第二句可能才寫 likely
+        if dropped(extract(item.text).certainty, items):
             item = ImpressionItem(item.text, item.source, item.issues + (HEDGE_DROPPED,))
         checked_imp.append((key, item))
     return _Checked(sentences, uncovered, checked_imp, covered)
-
-
-def _hedged(facts: Facts) -> bool:
-    return "uncertain" in facts.certainty
 
 
 def check_examples() -> list[str]:
