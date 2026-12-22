@@ -125,6 +125,7 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    sudo scutil --set LocalHostName radiology-mac
    scutil --get LocalHostName        # 確認
    ```
+   名稱要獨特（例如加上科別或院區），不要和院內其他 Mac 重複。網路上已有同名的裝置時，macOS 會自動改成 `radiology-mac-2` 之類而不通知，醫師的書籤和憑證就對不上了；重開機或換網路後若有問題，先用 `scutil --get LocalHostName` 確認名稱沒變。
 2. 在**醫師電腦**測試：命令提示字元執行 `ping radiology-mac.local`，或用瀏覽器開 `http://radiology-mac.local:8000`。
    - 能開：之後都用這個名稱，跳到第 2 步。
    - 查不到名稱：`.local` 名稱只在同一個網段內有效，有些院內網路也會擋這類廣播。請 IT 在院內 DNS 加一筆名稱指向 Mac mini 的固定 IP（例如 `radiology-report.<院內網域>`），下面的憑證改用那個名稱；或者直接用 IP。
@@ -133,10 +134,16 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 
 院內若有自己的憑證機構（CA），請 IT 用那個名稱發憑證，跳過這一步和第 3 步，直接把憑證路徑寫進 `env.sh`。沒有的話用 mkcert 自己做：
 
-1. 在 Mac mini 安裝 mkcert（`brew install mkcert`）。Mac mini 不能連網時，在別台電腦下載 mkcert 的 macOS 執行檔（GitHub 上 FiloSottile/mkcert 的 Releases，Apple Silicon 選 `darwin-arm64`），用 USB 帶進來。
-2. 建立本機的 CA，並產生憑證。憑證要包含醫師實際輸入的名稱；另外加上 Mac mini 的固定 IP，名稱查不到時用 IP 開啟也不會有警告：
+1. 在 Mac mini 安裝 mkcert（`brew install mkcert`）。Mac mini 不能連網時，在別台電腦下載 mkcert 的 macOS 執行檔（GitHub 上 FiloSottile/mkcert 的 Releases，Apple Silicon 選 `darwin-arm64`），用 USB 帶進來，再在終端機執行（檔名照實際下載的版本）：
    ```
-   mkcert -install
+   sudo mkdir -p /usr/local/bin
+   sudo cp /Volumes/<USB 名稱>/mkcert-v1.4.4-darwin-arm64 /usr/local/bin/mkcert
+   sudo chmod +x /usr/local/bin/mkcert
+   sudo xattr -d com.apple.quarantine /usr/local/bin/mkcert   # 解除「無法驗證開發者」的封鎖；出現 No such xattr 可忽略
+   mkcert -version                                            # 確認能執行
+   ```
+2. 產生憑證（第一次執行時 mkcert 會自動建立 CA）。憑證要包含醫師實際輸入的名稱；另外加上 Mac mini 的固定 IP，名稱查不到時用 IP 開啟也不會有警告。**不需要**在 Mac mini 執行 `mkcert -install`：那會讓 Mac mini 本身也信任這個 CA，而 Mac mini 本機用 `http://127.0.0.1:8000` 開啟即可：
+   ```
    mkdir -p ~/radiology-report/certs && cd ~/radiology-report/certs
    mkcert -cert-file cert.pem -key-file key.pem radiology-mac.local <Mac mini IP> localhost 127.0.0.1
    chmod 600 key.pem
@@ -186,6 +193,7 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 - 「另一個視窗正在更新」但其實沒有：刪除 `~/radiology-report/.update.lock`
 - 醫師電腦顯示「這台電腦沒有使用權限」：把畫面上顯示的 IP 加到 `env.sh` 的 `ALLOWED_CLIENTS`，再手動重啟。若所有電腦都被拒絕，看 `app.log` 是否有「允許連線的設定有誤」。
 - 醫師電腦開不了 `<名稱>.local`，但用 IP 可以：名稱查不到，見「連線網址與 HTTPS」第 1 步（不同網段或網路擋了廣播，改用院內 DNS 名稱或 IP）。
+- 原本能開的 `<名稱>.local` 突然開不了或出現憑證警告：在 Mac mini 執行 `scutil --get LocalHostName`，名稱若被改成 `…-2`，表示網路上有同名裝置。把同名的裝置改名後，再把 Mac mini 改回原名（見「連線網址與 HTTPS」第 1 步）。
 - 瀏覽器顯示「你的連線不是私人連線」等憑證警告：
   - 這台醫師電腦還沒安裝 `rootCA.crt`（見第 3 步）。
   - 網址用的名稱或 IP 不在憑證裡（重做第 2 步，把它加進去）。
