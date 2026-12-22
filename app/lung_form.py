@@ -253,8 +253,16 @@ def check(form: LungForm) -> tuple[str, ...]:
     return (SIZE_MISMATCH,) if _size_mismatch(form) else ()
 
 
-def imp_staging(tnm: str, stage_group: str) -> str:
-    """IMP 句子中 {tnm} 的位置：T4N2bM1c1, stage IVB（句型待醫師確認，見 spec 待確認清單）。"""
+# T0＋M0 在 AJCC 第 9 版沒有總分期：只提醒、照樣產生勾選表，IMP 不印總分期（人 2026/12/22 要求）
+T0_ERROR = "無原發腫瘤證據"   # stage() 的錯誤訊息
+T0_WARNING = "T0（無原發腫瘤證據）在 M0 時無法分期，IMP 未印總分期；請確認是否需要附上肺癌勾選表"
+
+
+def imp_staging(tnm: str, stage_group: str | None) -> str:
+    """IMP 句子中 {tnm} 的位置：T4N2bM1c1, stage IVB（句型待醫師確認，見 spec 待確認清單）。
+    stage_group 為 None（T0＋M0，無總分期）時只印 T／N／M。"""
+    if stage_group is None:
+        return tnm
     if stage_group == OCCULT:
         return f"{tnm}, occult carcinoma"
     return f"{tnm}, stage {stage_group}"
@@ -277,14 +285,17 @@ def generate(form: LungForm) -> FormResult:
     if not tnm.parts[2]:
         # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
         stage_errors = [e for e in stage_errors if e in SUBDIVIDE.values()]
-    errors += stage_errors
     warnings = check(form)
+    if T0_ERROR in stage_errors:   # 只提醒，不擋輸出；其他錯誤照常
+        stage_errors.remove(T0_ERROR)
+        warnings = (*warnings, T0_WARNING)
+    errors += stage_errors
     if errors:
         return FormResult(text=None, errors=tuple(errors), warnings=warnings)
     return FormResult(text=_render(form, tnm.tnm, result.stage), errors=(), warnings=warnings)
 
 
-def _render(form: LungForm, tnm: str, stage: str) -> str:
+def _render(form: LungForm, tnm: str, stage: str | None) -> str:
     """把勾選結果填入模板（CRLF）。IMP 句子的 {tnm} 填入 T／N／M 與總分期。
 
     只做模板填寫，不核對 tnm、stage 與勾選是否一致，所以不對外：產生勾選表一律用 generate()。
@@ -292,7 +303,9 @@ def _render(form: LungForm, tnm: str, stage: str) -> str:
     """
     if not isinstance(tnm, str) or not _TNM_RE.fullmatch(tnm):
         raise ValueError("IMP 的 T／N／M 不完整")
-    if stage not in STAGE_GROUPS:
+    if stage is None and not tnm.startswith("T0"):
+        raise ValueError("IMP 的總分期無法辨識")    # 只有 T0＋M0 可以沒有總分期
+    if stage is not None and stage not in STAGE_GROUPS:
         raise ValueError("IMP 的總分期無法辨識")
     imp = imp_staging(tnm, stage)
     return CRLF.join(line.replace("{tnm}", imp) for line in fill_template(form))
