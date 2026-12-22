@@ -29,4 +29,21 @@ legend { font-weight: 600; }
 .messages.error { color: #b00020; }
 .messages.warning { color: #8a5a00; }
 footer { padding: 0.6rem 1.2rem; color: #888; font-size: 0.85rem; border-top: 1px solid #eee; }
-@media (max-width: 900px) { main { grid-template-columns: 1fr; } #preview-pane { position: static; max-height: none; } }
+main[hidden], nav[hidden] { display: none; }
+#keywords { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
+#report-fields label { display: block; margin: 0.4rem 0; }
+#report-fields input { width: 100%; box-sizing: border-box; }
+#generate { padding: 0.4rem 1.4rem; font-size: 1rem; }
+#draft-view h3 { font-size: 0.95rem; margin: 0.8rem 0 0.2rem; }
+#draft-view .source { font-weight: normal; color: #666; font-size: 0.85rem; margin-left: 0.4rem; }
+#draft-view p { margin: 0.2rem 0; }
+#draft-view .flagged { background: #fff3cd; }
+#draft-view .issues { color: #8a5a00; font-size: 0.85rem; margin: 0 0 0.3rem 1.2rem; }
+#report-pane { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto; }
+#report-text { width: 100%; box-sizing: border-box; min-height: 60vh; font-family: ui-monospace, Consolas, monospace;
+               font-size: 0.85rem; white-space: pre-wrap; }
+#report-text.stale { opacity: 0.5; }
+#report-copy { padding: 0.4rem 1.4rem; font-size: 1rem; }
+#report-chars.over { color: #b00020; font-weight: 600; }
+.notice { background: #e8f0fb; border: 1px solid #2b5797; padding: 0.4rem 0.6rem; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } #preview-pane, #report-pane { position: static; max-height: none; } }

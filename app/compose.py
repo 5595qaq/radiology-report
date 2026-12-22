@@ -1,0 +1,162 @@
+"""組合完整報告：關鍵字＋草稿結果（/api/drafts 的段落與 Impression）→ 自由文字報告（只用規則）。
+
+關鍵字由伺服器重新解析，取得格式、比較日期與 rec 的追蹤月數；草稿的段落與 Impression 由前端送回
+（醫師看過、可能修改過的版本）。段落依 Findings 的分類放進格式的位置（docs/decisions.md 2026/12/22）：
+- 肺葉段落：格式有 lung 段落位置（A、C）就各自成段；否則（B、D）合併寫進第一個 lung 類段落，取代正常句。
+- other 段落：格式有 other 段落位置（A、C）就合成一段，標題 "Others"（借用格式 D 的原文標題）；
+  否則寫進 other 類段落（D 的 Others）；都沒有（B）就回報錯誤，不丟掉內容。
+- E（自由格式）依輸入順序各自成段。
+錯誤與提醒訊息不回填輸入內容（spec「Log」）。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.formats import FORMATS, MAX_ITEMS, Format, Key, Paragraph, ReportInput, ReportResult, Text, render
+from app.keywords import parse_keywords
+
+OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待醫師確認，見 docs/spec.md）
+
+# 關鍵字輸入格式沒有涵蓋、要另外填的欄位（spec 待確認：這些欄位的寫法）。依畫面顯示順序。
+FIELD_LABELS = {
+    "primary_cancer": "原發癌（Clinic information）",
+    "primary_cancer_short": "原發癌簡稱（Impression、Recommendation 用）",
+    "clinical_info": "CLINICAL INFORMATION",
+    "stable_items": "Comparison 中穩定的項目",
+}
+# 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
+_FROM_KEYWORDS = {"cmp_date", "months"}
+
+# rec 只寫追蹤月數（例如 "3m"、"f/u 3m"、"follow up in 6 months"）時，A 用設定檔的預設建議句
+_FOLLOWUP_ONLY = re.compile(
+    r"(?:(?:f/u|follow[- ]?up)\s+(?:in\s+)?)?[0-9]+(?:\s*(?:-|~|to)\s*[0-9]+)?\s*(?:months?|mos?|ms|m)",
+    re.IGNORECASE)
+
+
+class DraftParagraph(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["lobe", "other"]
+    title: Annotated[str, StringConstraints(max_length=200)] | None = None
+    text: Text
+    # 草稿的來源；keywords／pending 是關鍵字原文（沒有肺葉），合併進 B、D 的肺段落時要加上肺葉標題
+    source: Literal["phrase", "llm", "keywords", "pending"] | None = None
+
+
+class ComposeRequest(BaseModel):
+    """keywords：產生草稿時的關鍵字原文；fields：FIELD_LABELS 中該格式需要的欄位；
+    paragraphs／impression／recommendation：草稿結果（recommendation 是沒被句型用掉的 rec 原文）。"""
+    model_config = ConfigDict(extra="forbid")
+    keywords: Text
+    fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
+    paragraphs: list[DraftParagraph] = Field(default=[], max_length=MAX_ITEMS)
+    impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
+    recommendation: Text | None = None
+
+
+def input_fields(format_id: str) -> list[str]:
+    """該格式要另外填的欄位（設定檔句子中的 {欄位}，扣掉由關鍵字帶入的）。"""
+    needed = FORMATS[format_id].placeholders - _FROM_KEYWORDS
+    unknown = needed - set(FIELD_LABELS)
+    if unknown:   # 設定檔新增欄位時要補畫面標籤
+        raise ValueError(f"格式 {format_id} 的欄位沒有畫面標籤：{', '.join(sorted(unknown))}")
+    return [name for name in FIELD_LABELS if name in needed]
+
+
+_MESSAGE_LABELS = {**FIELD_LABELS, "cmp_date": "CMP", "months": "rec 的追蹤月數"}
+
+
+def _label(message: str) -> str:
+    """render() 的錯誤訊息中的欄位名稱換成畫面上的標籤。"""
+    for name, label in _MESSAGE_LABELS.items():
+        message = re.sub(rf"\b{name}\b", label, message)
+    return message
+
+
+def _place(fmt: Format, group: str) -> tuple[str, str | None]:
+    """段落放哪裡：("free"|"slot"|"section"|"none", 段落 key)。"""
+    if fmt.free:
+        return "free", None
+    if any(s.dynamic and s.group == group for s in fmt.sections):
+        return "slot", None
+    for s in fmt.sections:
+        if not s.dynamic and s.group == group:
+            return "section", s.key
+    return "none", None
+
+
+def _line(p: DraftParagraph) -> str:
+    """合併成一段時的一行：關鍵字原文沒有寫肺葉，前面加上肺葉標題，否則看不出病灶在哪。"""
+    text = p.text.strip()
+    if p.kind == "lobe" and p.title and p.source in ("keywords", "pending"):
+        return f"{p.title}: {text}"
+    return text
+
+
+def compose(req: ComposeRequest) -> ReportResult:
+    parsed = parse_keywords(req.keywords)
+    if parsed.errors:
+        return ReportResult(None, parsed.errors)
+    fmt = FORMATS[parsed.format]
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    fields = {k: v.strip() for k, v in req.fields.items() if v.strip()}
+    if set(req.fields) - set(input_fields(fmt.id)):
+        errors.append(f"格式 {fmt.id} 沒有這個欄位")
+    if parsed.cmp_date and "cmp_date" in fmt.placeholders:
+        fields["cmp_date"] = parsed.cmp_date
+        if "stable_items" in fmt.placeholders and "stable_items" not in fields:
+            errors.append(f"有 CMP 時請填「{FIELD_LABELS['stable_items']}」")
+
+    # ---------- 段落 ----------
+    paragraphs: list[Paragraph] = []
+    sections: dict[str, str] = {}
+    entered = [p for p in req.paragraphs if p.text.strip()]
+    if fmt.free:
+        for p in entered:
+            title = p.title if p.kind == "lobe" else OTHERS_TITLE
+            paragraphs.append(Paragraph(title=title or "", text=p.text, group="lung" if p.kind == "lobe" else "other"))
+    else:
+        for kind, group in (("lobe", "lung"), ("other", "other")):
+            items = [p for p in entered if p.kind == kind]
+            if not items:
+                continue
+            place, key = _place(fmt, group)
+            if place == "slot" and kind == "lobe":
+                paragraphs += [Paragraph(title=p.title or "", text=p.text, group=group) for p in items]
+            elif place == "slot":
+                paragraphs.append(Paragraph(title=OTHERS_TITLE, text="\n".join(p.text.strip() for p in items),
+                                            group=group))
+            elif place == "section":
+                sections[key] = "\n".join(_line(p) for p in items)
+                normal = next(s.normal for s in fmt.sections if s.key == key)
+                if normal:
+                    warnings.append(f"格式 {fmt.id} 的異常寫進「{next(s.title for s in fmt.sections if s.key == key)}」，"
+                                    "未印該段的正常句，請確認其餘正常的部分")
+            else:
+                errors.append(f"格式 {fmt.id} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+
+    # ---------- Impression 與 Recommendation ----------
+    impression = [i for i in req.impression if i.strip()]
+    recommendation = None
+    rec = (req.recommendation or "").strip()
+    if rec:
+        if fmt.recommendation is None:
+            impression.append(rec)
+            warnings.append(f"格式 {fmt.id} 沒有 Recommendation 段落，rec 已放在 Impression 最後一條，請確認寫法")
+        elif "months" in fmt.placeholders and parsed.rec_months and _FOLLOWUP_ONLY.fullmatch(rec):
+            fields["months"] = parsed.rec_months
+        else:
+            recommendation = rec
+            warnings.append("Recommendation 為 rec 的關鍵字原文，請確認寫法")
+
+    if errors:
+        return ReportResult(None, tuple(errors), tuple(warnings))
+    result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
+                                impression=impression, recommendation=recommendation))
+    return ReportResult(result.text, tuple(_label(e) for e in result.errors),
+                        tuple(warnings) + tuple(result.warnings))
