@@ -246,7 +246,9 @@ async def sentences(request: ParseRequest,
 def _sentence_json(result: SentenceResult) -> dict:
     return {
         "paragraphs": [
-            {"kind": p.kind, "index": p.index, "title": p.title, "source": p.source,
+            # group 直接帶入 /api/report 的 paragraphs，決定段落放在 Findings 的哪一類
+            {"kind": p.kind, "group": "lung" if p.kind == "lobe" else "other",
+             "index": p.index, "title": p.title, "source": p.source,
              "sentences": [{"text": s.text, "issues": list(s.issues)} for s in p.sentences]}
             for p in result.paragraphs
         ],

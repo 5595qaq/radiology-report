@@ -10,23 +10,34 @@ header:
   - title: "Technique"
     default: "Non-contrast axial images of the chest were obtained."
 
+# Findings 依「心 → 肺 → 縱隔 → 骨 → 其它」排列（醫師 2026/12/22 回覆；初版，段落歸類待醫師確認，見 docs/spec.md）
 findings:
-  # 有異常的肺葉各自成一段，放在最前面；標題用肺葉全名，例如 "Right Upper Lobe"
+  # 有異常的肺葉各自成一段，放在肺的最前面；標題用肺葉全名，例如 "Right Upper Lobe"
   - key: abnormal_lobes
     dynamic: true
+    group: lung
   - key: comparison
     title: "Comparison"
+    group: lung
     # {cmp_date}、{stable_items} 由輸入帶入
     template: "Comparing with the previous study from {cmp_date}, the {stable_items} appear stable. No new abnormalities or significant interval changes are observed."
   - key: other_lung_fields
     title: "Other Lung Fields"
+    group: lung
     normal: "No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields."
-  - key: mediastinum_hila
-    title: "Mediastinum and Hila"
-    normal: "No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable."
   - key: pleura_chest_wall
     title: "Pleura and Chest Wall"
+    group: lung
     normal: "No pleural effusions or pneumothoraces. The chest wall appears intact without masses or deformities."
+  # 原文同一句含心臟（The heart and great vessels），先整句歸在縱隔，不拆句
+  - key: mediastinum_hila
+    title: "Mediastinum and Hila"
+    group: mediastinum
+    normal: "No mediastinal or hilar lymphadenopathy. The heart and great vessels are unremarkable."
+  # 關鍵字 other: 的段落；標題暫用格式 D 的 "Others"
+  - key: other_findings
+    dynamic: true
+    group: other
 
 impression:
   numbered: true

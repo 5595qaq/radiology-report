@@ -408,6 +408,14 @@ def test_api_returns_paragraphs_and_impression(api):
     assert body["recommendation"] is None
 
 
+def test_api_paragraph_group_for_report(api):
+    """段落附 group，組合報告時直接帶入 /api/report：肺葉為 lung、other 為 other（Findings 順序）。"""
+    client, holder = api
+    holder["llm"] = None
+    body = client.post("/api/sentences", json={"text": LLL + "other: internal fixation plate, L clavicle\n"}).json()
+    assert [(p["kind"], p["group"]) for p in body["paragraphs"]] == [("lobe", "lung"), ("other", "other")]
+
+
 def test_get_llm_without_model_is_not_configured(monkeypatch):
     import app.api as api_module
     monkeypatch.setattr(api_module, "_llm", None)

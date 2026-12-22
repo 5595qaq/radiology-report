@@ -28,6 +28,12 @@ FormatId = Literal["A", "B", "C", "D", "E"]
 _UPPER_HEADINGS = {"D"}
 _DATE_RE = re.compile(r"[0-9]{4}/[0-9]{2}/[0-9]{2}")
 
+# Findings 段落依此順序排列，異常與正常寫在同一類裡（醫師 2026/12/22 回覆；段落歸類待醫師確認）。
+# 設定檔每個段落都要標 group，且必須照這個順序寫；載入時檢查，不符就無法啟動。
+GROUPS = ("heart", "lung", "mediastinum", "bone", "other")
+# 可放醫師輸入段落（paragraphs）的類別：異常肺葉（lung）與關鍵字 other:（other）
+ParagraphGroup = Literal["lung", "other"]
+
 # 輸入上限（一份報告上限 4000 字，留足餘裕；避免過大的請求佔住與 Ollama 共用的 Mac mini）
 MAX_TEXT = 20_000
 MAX_ITEMS = 50
@@ -41,7 +47,8 @@ class Section:
     title: str | None
     normal: str | None = None      # 正常句：沒輸入時照抄
     template: str | None = None    # 需要帶入欄位的句子（例如 Comparison）：欄位都沒填就不印
-    dynamic: bool = False          # 異常肺葉段落的位置（A、C）
+    dynamic: bool = False          # 醫師輸入段落的位置（A、C）：group 為 lung 放異常肺葉，other 放 other:
+    group: str = "other"           # GROUPS 之一
     optional: bool = False         # 沒輸入、也沒有正常句時不印
 
 
@@ -82,13 +89,25 @@ def _load(path: Path) -> Format:
     sections: list[Section] = []
     if not free:
         for s in raw:
+            group = s.get("group")
+            if group not in GROUPS:
+                raise ValueError(f"{path.name}: 段落 {s['key']} 的 group 需為 {', '.join(GROUPS)} 之一")
             if s.get("dynamic"):
-                sections.append(Section(key=s["key"], title=None, dynamic=True))
+                if group not in ParagraphGroup.__args__:
+                    raise ValueError(f"{path.name}: 段落 {s['key']} 不能放醫師輸入的段落")
+                sections.append(Section(key=s["key"], title=None, dynamic=True, group=group))
             else:
                 if not s.get("title"):
                     raise ValueError(f"{path.name}: 段落 {s['key']} 沒有標題")
                 sections.append(Section(key=s["key"], title=s["title"], normal=s.get("normal"),
-                                        template=s.get("template"), optional=bool(s.get("optional"))))
+                                        template=s.get("template"), optional=bool(s.get("optional")),
+                                        group=group))
+        order = [GROUPS.index(s.group) for s in sections]
+        if order != sorted(order):
+            raise ValueError(f"{path.name}: 段落需依 {' → '.join(GROUPS)} 排列")
+        slots = [s.group for s in sections if s.dynamic]
+        if len(slots) != len(set(slots)):
+            raise ValueError(f"{path.name}: 同一類只能有一個段落位置")
     rec = cfg.get("recommendation")
     fmt = Format(
         id=cfg["id"], name=cfg["name"],
@@ -110,11 +129,12 @@ class Paragraph(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: Annotated[str, StringConstraints(max_length=200)]
     text: Text
+    group: ParagraphGroup = "lung"   # E（自由格式）不看 group，依輸入順序
 
 
 class ReportInput(BaseModel):
     """format：A–E；fields：設定檔句子中的 {欄位}；sections：段落 key → 醫師輸入的文字（取代正常句）；
-    paragraphs：異常肺葉段落（A、C）或自由格式的段落（E）；impression：逐條；recommendation：取代預設建議句。"""
+    paragraphs：異常肺葉（group lung）與 other:（group other）的段落（A、C）或自由格式的段落（E）；impression：逐條；recommendation：取代預設建議句。"""
     model_config = ConfigDict(extra="forbid")
     format: FormatId
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
@@ -150,6 +170,10 @@ def render(data: ReportInput) -> ReportResult:
         errors.append(f"格式 {fmt.id} 沒有這個段落")
     if data.paragraphs and not fmt.has_paragraphs:
         errors.append(f"格式 {fmt.id} 沒有異常段落，請改填對應的段落")
+    elif not fmt.free:
+        slots = {s.group for s in fmt.sections if s.dynamic}
+        if any(p.group not in slots for p in data.paragraphs):
+            errors.append(f"格式 {fmt.id} 沒有這類段落")
     if any(not p.title.strip() for p in data.paragraphs):
         errors.append("段落標題未填")
     if any(re.search(r"[\r\n]", p.title) for p in data.paragraphs):
@@ -195,18 +219,23 @@ def render(data: ReportInput) -> ReportResult:
         number += 1
         return f"{number}.{title}"
 
-    def paragraphs() -> None:
-        entered = [p for p in data.paragraphs if p.text.strip()]
-        if not entered:
-            warnings.append("異常段落尚未輸入")
-        for p in entered:
-            block(heading(p.title.strip()), p.text)
+    entered_paragraphs = [p for p in data.paragraphs if p.text.strip()]
+    # A、C 是肺部病灶追蹤：只有 other: 沒有異常肺葉也要提醒；E 有任何段落即可
+    needed = entered_paragraphs if fmt.free else [p for p in entered_paragraphs if p.group == "lung"]
+    if fmt.has_paragraphs and not needed:
+        warnings.append("異常段落尚未輸入")
+
+    def paragraphs(group: str | None) -> None:
+        """group 為 None（自由格式）時全部依輸入順序；否則只放該類，類內依輸入順序。"""
+        for p in entered_paragraphs:
+            if group is None or p.group == group:
+                block(heading(p.title.strip()), p.text)
 
     if fmt.free:
-        paragraphs()
+        paragraphs(None)
     for s in fmt.sections:
         if s.dynamic:
-            paragraphs()
+            paragraphs(s.group)
             continue
         entered = data.sections.get(s.key, "").strip()
         if entered:
