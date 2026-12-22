@@ -162,8 +162,10 @@ class SystemSteps:
              "安裝套件")
 
     def self_test(self, release_dir: Path) -> None:
+        # 測試不受本機設定影響：env.sh 的 ALLOWED_CLIENTS 會讓測試的請求被拒絕
+        env = {k: v for k, v in os.environ.items() if k != "ALLOWED_CLIENTS"}
         r = subprocess.run([str(venv_python(release_dir)), "-m", "pytest", "-m", "not llm", "-q"],
-                           cwd=release_dir, capture_output=True, text=True)
+                           cwd=release_dir, capture_output=True, text=True, env=env)
         if r.returncode not in (0, 5):  # 5 = 沒有測試
             tail = "\n".join(r.stdout.splitlines()[-15:])
             raise UpdateError(f"新版本的自我測試沒有通過，未更新。\n{tail}")
