@@ -73,7 +73,8 @@ def test_find_sides(text, letters, sides):
 # ---------- F6 一致性：範例 ----------
 
 EXPECTED = {
-    "report_01": {1},        # Impression 日期 2023/10/18 ≠ Comparison 2023/12/18；16mm、35mm 不在 Findings
+    "report_01": {1, 4},     # Impression 日期 2023/10/18 ≠ Comparison 2023/12/18；16mm、35mm 不在 Findings；
+                             # 4：LLL 結節 response（35mm → 16mm），第 17 行正常句仍寫 No new abnormalities or significant interval changes（人 2026/12/22 同意）
     "report_06": {1, 9},     # Findings 寫 MLL（無效縮寫），Impression 寫 right lower lobe
     "report_08": {3, 4},     # 下葉標題下寫 right middle lung；RLL 描述為 clear 又有 consolidation
     "report_11": {1, 2},     # Findings LLL 4 mm，Impression RUL 6.5 mm（RUL 在右側，Findings 都在左側）
