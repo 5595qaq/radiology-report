@@ -416,7 +416,7 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
 
     uncovered = [uid for uid in sentences if cited[uid] != {i.id for i in by_id[uid].items}]
 
-    impression: list[tuple[tuple, ImpressionItem]] = []
+    impression: list[tuple[tuple, str | None, ImpressionItem]] = []   # (排序鍵, 只引用一段時的單位 id, 項目)
     covered: set[str] = set()
     raw_imp = output.get("impression") if isinstance(output, dict) else None
     for s in raw_imp if isinstance(raw_imp, list) else []:
@@ -432,9 +432,19 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
         if not uids:
             issues.append(NO_SOURCE)
         covered |= uids
+        # 同一段發現被拆成多條（prompt 規則 7 要求一條，模型不一定照做）：併進第一條，標示一併保留
+        if len(uids) == 1:
+            (uid,) = uids
+            first = next((n for n, (_, u, _) in enumerate(impression) if u == uid), None)
+            if first is not None:
+                key, _, prev = impression[first]
+                impression[first] = (key, uid, ImpressionItem(f"{prev.text} {text}", "llm",
+                                                               tuple(dict.fromkeys(prev.issues + tuple(issues)))))
+                continue
         key = min((by_id[x].order for x in uids), default=(9, 0))
-        impression.append((key, ImpressionItem(text, "llm", tuple(issues))))
-    return _Checked(sentences, uncovered, impression, covered)
+        impression.append((key, next(iter(uids)) if len(uids) == 1 else None,
+                           ImpressionItem(text, "llm", tuple(issues))))
+    return _Checked(sentences, uncovered, [(k, item) for k, _, item in impression], covered)
 
 
 def check_examples() -> list[str]:

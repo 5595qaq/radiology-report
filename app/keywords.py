@@ -9,7 +9,8 @@
 肺葉內容以逗號分成多個關鍵字；`prev 35mm` 是舊片大小。
 
 解析不了的地方回報第幾行、不猜（例如只有年月的日期、無效的肺葉縮寫）。
-錯誤訊息只寫行號與類別，不回填輸入內容（spec「Log」）。
+錯誤訊息只寫行號與類別，不回填輸入內容（spec「Log」）；可以附上正確寫法（固定文字）。
+名稱與「格式」「CMP」的值接受全形英數（中文輸入法），內容照原文。
 """
 
 from __future__ import annotations
@@ -36,6 +37,16 @@ _MONTHS = re.compile(r"(?<![0-9.])([0-9]+(?:\s*(?:-|~|\bto\b)\s*[0-9]+)?)\s*(?:m
 _RANGE_SEP = re.compile(r"\s*(?:-|~|\bto\b)\s*", re.IGNORECASE)
 _PREV = re.compile(r"\bprev\b", re.IGNORECASE)   # 整個字；prevascular 不算
 _ITEM_SEP = re.compile(r"[,，;；]")
+# 全形英數與符號（Ｕ+FF01–FF5E）與全形空白 → 半形。只用在名稱與「格式」「CMP」的值；肺葉、other、rec 的內容照原文
+_HALFWIDTH = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)} | {0x3000: 0x20}
+_LOBE_LIST = "、".join(LOBES.values())
+_CHINESE_LOBE = re.compile(r"[左右]?[上中下]葉|舌葉|肺葉")
+_NO_COLON = "名稱後面要加冒號，例如「RUL: nodule 5mm」"
+_UNKNOWN = f"無法辨識的項目，請用 格式、CMP、rec、other 或肺葉縮寫（{_LOBE_LIST}）"
+
+
+def _halfwidth(text: str) -> str:
+    return text.translate(_HALFWIDTH)
 
 
 @dataclass(frozen=True)
@@ -75,9 +86,11 @@ def parse_keywords(text: str) -> ParsedKeywords:
             continue
         m = _LINE.fullmatch(raw)
         if not m:
-            errors.append(f"第 {n} 行：請寫成「名稱: 內容」")
+            first = _halfwidth(raw).split()[0].lower()
+            known = first in _LABELS or first == "other" or first in LOBES
+            errors.append(f"第 {n} 行：{_NO_COLON if known else '請寫成「名稱: 內容」'}")
             continue
-        key, value = m.group(1), m.group(2)
+        key, value = _halfwidth(m.group(1)).strip(), m.group(2)
         lower = key.lower()
         if not value:
             errors.append(f"第 {n} 行：沒有內容")
@@ -88,6 +101,8 @@ def parse_keywords(text: str) -> ParsedKeywords:
                 errors.append(f"第 {n} 行：{_LABELS[lower]} 重複")
                 continue
             seen.add(lower)
+            if lower in ("格式", "cmp"):
+                value = _halfwidth(value).strip()
             if lower == "格式":
                 if value.upper() in FORMATS:
                     values["format"] = value.upper()
@@ -111,9 +126,12 @@ def parse_keywords(text: str) -> ParsedKeywords:
             if all(t.lower() in LOBES for t in tokens):
                 findings.append(_finding(tuple(LOBES[t.lower()] for t in tokens), value))
             else:
-                errors.append(f"第 {n} 行：肺葉縮寫無法辨識")
+                errors.append(f"第 {n} 行：肺葉縮寫無法辨識，可用：{_LOBE_LIST}")
             continue
-        errors.append(f"第 {n} 行：無法辨識的項目")
+        if _CHINESE_LOBE.search(key):
+            errors.append(f"第 {n} 行：肺葉請用英文縮寫：{_LOBE_LIST}")
+        else:
+            errors.append(f"第 {n} 行：{_UNKNOWN}")
 
     if "格式" not in seen:
         errors.append("請填格式（格式: A–E）")

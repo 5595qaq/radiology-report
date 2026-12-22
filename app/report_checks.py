@@ -347,7 +347,7 @@ def _check_spelling(report: _Report) -> list[Issue]:
     return issues
 
 
-def _check_dates(report: _Report) -> list[Issue]:
+def _check_dates(report: _Report, today: date) -> list[Issue]:
     issues = []
     for i, line in enumerate(report.lines):
         for m in _DATE.finditer(line):
@@ -356,10 +356,12 @@ def _check_dates(report: _Report) -> list[Issue]:
                 issues.append(Issue("date", "日期只有年月，請補上日（YYYY/MM/DD）", i + 1))
                 continue
             try:
-                date(int(y), int(mo), int(d))
+                value = date(int(y), int(mo), int(d))
             except ValueError:
                 issues.append(Issue("date", "日期不存在", i + 1))
                 continue
+            if value > today:   # 比較日期、檢查日期都不會在未來（醫師輸入模擬測試：CMP 打成明年）
+                issues.append(Issue("date", "日期晚於今天，請確認年份", i + 1))
             if not re.fullmatch(r"[0-9]{4}/[0-9]{2}/[0-9]{2}", m.group().rstrip(".")):
                 issues.append(Issue("date", "日期格式應統一為 YYYY/MM/DD（年月日）", i + 1))
     return issues
@@ -367,7 +369,7 @@ def _check_dates(report: _Report) -> list[Issue]:
 
 # ---------- 對外 ----------
 
-def check_report(text: str) -> list[Issue]:
+def check_report(text: str, today: date | None = None) -> list[Issue]:
     report = _split(text)
     issues: list[Issue] = []
     issues += _check_impression(report)
@@ -378,7 +380,7 @@ def check_report(text: str) -> list[Issue]:
         issues += _check_form(text, report)
     issues += _check_lobe_abbreviations(report)
     issues += _check_spelling(report)
-    issues += _check_dates(report)
+    issues += _check_dates(report, today or date.today())
     if char_count(text) > MAX_CHARS:
         issues.append(Issue("length", f"報告超過 {MAX_CHARS} 字"))
     return issues

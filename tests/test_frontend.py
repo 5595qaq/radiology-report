@@ -246,3 +246,11 @@ def test_report_fields_show_example_and_usage():
     render = code[code.index("function renderFields()"):code.index("// ---------- 格式選擇與關鍵字寫法")]
     assert "f.example" in render and "f.usage" in render
     assert "field-hint" in render
+
+
+def test_report_format_line_accepts_fullwidth_like_backend():
+    """後端接受「格式：Ａ」（全形英數），前端判斷格式（顯示要另外填的欄位、同步選項）也要接受。"""
+    report = (WEB_DIR / "report.js").read_text(encoding="utf-8")
+    fmt = report[report.index("function formatOf("):]
+    fmt = fmt[:fmt.index("\n  }\n")]
+    assert "\\uFF01-\\uFF5E" in fmt and "0xFEE0" in fmt and "\\u3000" in fmt
