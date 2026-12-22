@@ -47,7 +47,7 @@ uvicorn app.main:app --reload
 | 5 | 人 | 審查改了哪些檔案（`git diff main`），確認沒動到下方「AI 不得自行修改」的檔案 |
 | 6 | 人 | CI 綠燈且審查通過，才合併回 main |
 
-分工：寫程式、寫單元測試、修 CI 錯誤交給 AI；需求與優先順序、測試的正確答案、審查與合併、資料隱私由人負責；醫學內容由醫師確認。
+分工：寫程式、寫單元測試、修 CI 錯誤交給 AI；需求與優先順序、測試的正確答案、審查與合併、資料隱私由人負責。醫學內容依 `docs/spec.md`「待醫師確認」分三類：A 看得出錯的用暫定做法、B 可能影響正確性的用保守做法（報錯、留空或提醒，不猜），兩者都不等醫師回覆，有回饋再改；C 會印出錯誤分期或判讀而系統沒有提醒的，上線前必須由醫師確認。
 
 發版由人輸入 `/release <版本>` 啟動（`release` skill，含對上一版到 main 的全部差異跑 `/security-review`）；tag 由人打。
 
@@ -56,7 +56,7 @@ uvicorn app.main:app --reload
 - `config/`：醫師原文的正常句與規則
 - `data/`：模板與樣本
 - `tests/staging_cases.csv` 與其他測試的預期答案：測試沒過要改程式，不是改答案
-- `docs/spec.md` 的需求內容：發現規格有問題，寫進「待醫師確認」並告知人
+- `docs/spec.md` 的需求內容：發現規格有問題，寫進「待醫師確認」的 A／B／C 分類並告知人；分不清屬於哪一類時當作 C
 - 不要直接 commit 到 main，也不要自行合併
 
 `.claude/settings.json` 以權限規則強制其中一部分：不可讀寫 `data/raw/`（未去識別化的資料）；改 `config/`、`data/`、`tests/staging_cases.csv`、`.claude/` 都要人逐次同意。

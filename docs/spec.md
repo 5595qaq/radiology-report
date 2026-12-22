@@ -175,31 +175,54 @@ rec: biopsy or imaging 3m
 
 ## 待醫師確認
 
+醫師回覆時間有限，不逐條等回覆（見 `docs/decisions.md` 2026/12/23）。每一項依「預設做法錯了，醫師看不看得出來」分成三類；A、B 用目前的暫定做法上線，有回饋再改。一條含多個問題時，依其中最需要小心的部分歸類。新的疑問也照這個分類加入。
+
+### A. 暫定做法，待試用回饋
+
+錯了醫師審閱時看得出來（版面、寫法、順序），或只影響操作與等待時間。
+
 - 格式與段落結構是否一一對應（report_05、07、10、13 的分類）
 - 系統能否依開單資訊自動預選格式
 - 標準句可否順便修正文法
-- 修訂分期兩份勾選表超過 4000 字時怎麼處理（範例約 5500 字，目前只提醒；報告系統的字數算法，換行算幾個字）；修訂版是否也要 IMP 行（目前依 F11 附上重新產生的 IMP；範例的修訂版沒有）
 - 修訂標題的討論會日期：依範例印 `MM/DD`（例如 `11/12`），輸入用 YYYY/MM/DD；是否要印年份
 - 原勾選表「6. Other findings:」下有文字時，修訂版是否照抄（目前兩份都保留）
-- 再次修訂（貼回的內容已有修訂版＋原版）怎麼處理：目前拒收，請醫師只貼要修訂的那一份
 - IMP 加總分期的實際句型
 - IMP 句型的特殊情況：TX N0 M0（Occult carcinoma）目前印 `TXN0M0, occult carcinoma`；Tis 印 `TisN0M0, stage 0`；IMP 的 T 用 AJCC 寫法 `TX`（模板選項印 `Tx`）
-- T0＋M0（AJCC 第 9 版無總分期）：目前照樣產生勾選表並提醒，IMP 只印 `T0N1M0 (AJCC 9th edition).`、不印總分期，前面仍是模板原文 `Lung cancer, preliminary imaging staging`；這樣寫是否可以，或 T0 時是否根本不該附肺癌勾選表
-- Tis 或 T0 搭配 M1 時（Tis 依定義只有 N0、M0），包括 Tis 同時勾 N1–N3 再加 M1（例如 `TisN1M1a`）：目前依「有 M1 時不看 T、N」印出 IVA／IVB，是否改為請醫師修正勾選
-- 「T 分期取所有勾選條件中最高者」是否也適用於 TX、T0、Tis：目前這三項與其他 T 同時勾選時回報「T 勾選了多個類別」（例如 Tis＋T1a 不自動取 T1a）
-- N、M 勾了多個類別時是否也取最高者（例如 M1a 胸膜積水＋M1b 單一胸外轉移 → M1b；N1＋N2a → N2a）：目前回報「勾選了多個類別」請醫師只留一個
 - 勾選表可填文字的欄位（已提供輸入欄位，見 `docs/decisions.md` 2026/12/22）寫法待確認：(1) `Imaging Protocol`、Location `Other` 的文字取代 `____`，後面的空白照模板保留，沒填仍印 `____`；Location 勾 Other 但沒填部位時印 `____`，是否要提醒；(2) 「6. Other findings:」下每行前面加兩格空白（接在模板那一行的兩格空白後），是否符合報告系統的寫法
 - 勾選表 Size 勾「Non-measurable」或未勾時，`Measurable: ____ cm` 的大小欄怎麼印（目前印 `____`）
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
 - 自由文字報告的版面：標題與內容是否一律分兩行（C 的 `Study Type:`、D 的 `3.Vessels:` 原文寫在同一行）；D 段落編號第 2 項原文為 `2,Mediastinum`，目前統一印 `2.`；Impression 只有一條時不編號是否可以
-- 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
 - 關鍵字輸入格式沒有涵蓋的欄位要怎麼寫：B 的原發癌（`Clinic information`）與簡稱、D 的 `CLINICAL INFORMATION`、A 的 Comparison 中「穩定的項目」；肺以外的非肺葉段落（如 D 的 Vessels、B 的 Mediastinum 異常）用什麼名稱輸入
-- 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
 - 常見句型的觸發寫法：穩定 GGO 目前要寫 `GGO 4 mm, stable`、術後變化要寫 `post-op thickening + stitches, stable`，其他寫法（例如 `no change`、cm）改由 LLM 寫；多個肺葉的術後變化（report_16 的 `right upper,left upper lobe`）是否也要用句型；D 的 12 個月追蹤句只在 `rec` 只寫 12 個月追蹤時使用，其他月數是否也有固定句
-- LLM 寫異常句（`app/sentences.py`）：(1) prompt 範例（`app/prompts/sentence_examples.yaml`，取自 report_03、06、09 並刪去關鍵字沒有的內容）是否可用；(2) 逐句比對的部位詞與發現詞表是否需要增減（例如 post-op 與 stitches 視為同一類、decrease 與 response 視為同一類）；(3) 多個肺葉寫在同一行時，段落標題目前印 `Right Middle Lobe, Right Lower Lobe`；(4) `other` 的句子目前不放標題，放在報告哪個段落待定；(5) LLM 無法使用時改放關鍵字原文，Impression 印成 `LLL: part solid nodule 16.3mm, ...`，是否可以
-- 報告檢查（F6，`app/report_checks.py`）的判定方式請確認：(1) report_06（Findings 寫 `MLL`、Impression 寫 right lower lobe）與 report_16（上葉標題下寫 LLL 的病灶）不在 spec 列出的錯誤範例中，但程式判定為不一致，是否確為錯誤；(2) 檢查項 5 以 Impression 第一項當作主要病灶，與 Location 比對；(3) 檢查項 4 的判讀類別只分 malignant（meta、malignancy、carcinoma、tumor…）、indeterminate、benign（benign、inflammatory），是否要增加；(4) Findings 沒寫比較日期而 Impression 寫了（report_02、05、07）目前不提醒；(5) N2 未細分也列入檢查項 7
 - 預計最多幾位醫師會同時使用；產生草稿最多可接受等幾秒（決定 `LLM_MAX_CONCURRENT` 與 `LLM_QUEUE_TIMEOUT`，目前暫定 1 個、30 秒）
 - 非同步產生草稿（`docs/tasks.md` #16）：排隊最多可等幾分鐘（暫定 5 分鐘，`DRAFT_MAX_WAIT`）、最多幾份同時排隊（暫定 20 份，`DRAFT_MAX_QUEUED`）。已知使用者約 20 多位，尖峰時同時使用的人數仍待確認
 - Findings 段落順序（醫師 2026/12/22 回覆：異常與正常寫在一起，依「心 → 肺 → 縱隔 → 骨 → 其它」排列）：初版只調整段落順序、不改正常句（見 `docs/decisions.md` 2026/12/22），範例與問題整理在 `docs/doctor-review/findings-order-sample.md`。待確認：(1) 各格式的順序是否正確；(2) 心臟是否單獨成段：A、C 的心臟寫在縱隔那句裡（A `The heart and great vessels are unremarkable.`、C `The heart size is within normal limits.`），要分段需醫師提供分開的正常句原文，A 若要「骨」段也需正常句；(3) 肋膜、肺門、胸壁、血管、軟組織的歸類（初版：A 的 Pleura and Chest Wall、D 的 Pleural Spaces 歸肺，A 的 Mediastinum and Hila、C 的 Mediastinum ,Hila and Pleura、D 的 Vessels 歸縱隔）；(4) 肺有異常時其餘正常的寫法，特別是 B 的肺正常句 `The lungs are clear…` 不能與異常句並存；(5) 心、縱隔、骨的異常是否新增 `heart:`、`mediastinum:`、`bone:` 輸入寫法（目前只能寫在 `other:`）；(6) `other:` 段落的標題初版借用格式 D 的 `Others`；(7) A 的 Comparison 段位置（初版放在異常肺葉之後）。上方「規則」中「有異常的肺葉在 A、C 格式中各自成一段，放在 Findings 最前面」與初版不同，待醫師確認後由人修改
+
+### B. 保守做法，待試用回饋
+
+可能影響內容正確，所以系統不猜：報錯、留空、標示或提醒，由醫師處理。缺少的正常句由醫師提供，不自行補寫。
+
+- 修訂分期兩份勾選表超過 4000 字時怎麼處理（範例約 5500 字，目前只提醒；報告系統的字數算法，換行算幾個字）；修訂版是否也要 IMP 行（目前依 F11 附上重新產生的 IMP；範例的修訂版沒有）
+- 再次修訂（貼回的內容已有修訂版＋原版）怎麼處理：目前拒收，請醫師只貼要修訂的那一份
+- T0＋M0（AJCC 第 9 版無總分期）：目前照樣產生勾選表並提醒，IMP 只印 `T0N1M0 (AJCC 9th edition).`、不印總分期，前面仍是模板原文 `Lung cancer, preliminary imaging staging`；這樣寫是否可以，或 T0 時是否根本不該附肺癌勾選表
+- T0 搭配 M1 時：依「有 M1 時不看 T、N」照印 IVA／IVB，並提醒醫師確認勾選（2026/12/23 起加提醒）；Tis 搭配 M1 時（Tis 依定義只有 N0、M0）：不產生勾選表，請醫師修正 T 或 M 的勾選（2026/12/23 起；原本照印 IVA／IVB）。這樣處理是否可以
+- 「T 分期取所有勾選條件中最高者」是否也適用於 TX、T0、Tis：目前這三項與其他 T 同時勾選時回報「T 勾選了多個類別」（例如 Tis＋T1a 不自動取 T1a）
+- N、M 勾了多個類別時是否也取最高者（例如 M1a 胸膜積水＋M1b 單一胸外轉移 → M1b；N1＋N2a → N2a）：目前回報「勾選了多個類別」請醫師只留一個
+- 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
+- 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
+- LLM 寫異常句（`app/sentences.py`）：(1) prompt 範例（`app/prompts/sentence_examples.yaml`，取自 report_03、06、09 並刪去關鍵字沒有的內容）是否可用；(2) 逐句比對的部位詞與發現詞表是否需要增減（例如 post-op 與 stitches 視為同一類、decrease 與 response 視為同一類）；(3) 多個肺葉寫在同一行時，段落標題目前印 `Right Middle Lobe, Right Lower Lobe`；(4) `other` 的句子目前不放標題，放在報告哪個段落待定；(5) LLM 無法使用時改放關鍵字原文，Impression 印成 `LLL: part solid nodule 16.3mm, ...`，是否可以
+- 報告檢查（F6，`app/report_checks.py`）的判定方式請確認：(1) report_06（Findings 寫 `MLL`、Impression 寫 right lower lobe）與 report_16（上葉標題下寫 LLL 的病灶）不在 spec 列出的錯誤範例中，但程式判定為不一致，是否確為錯誤；(2) 檢查項 5 以 Impression 第一項當作主要病灶，與 Location 比對；(3) 檢查項 4 的判讀類別只分 malignant（meta、malignancy、carcinoma、tumor…）、indeterminate、benign（benign、inflammatory），是否要增加；(4) Findings 沒寫比較日期而 Impression 寫了（report_02、05、07）目前不提醒；(5) N2 未細分也列入檢查項 7
 - 自由文字報告畫面（初版，見 `docs/decisions.md` 2026/12/22）的組合規則待確認：(1) 關鍵字沒有涵蓋的欄位（A 的 Comparison 穩定項目、B 的原發癌與簡稱、D 的 CLINICAL INFORMATION）目前在畫面另外填，A 有 CMP 時 Comparison 穩定項目必填；(2) `rec` 的放法：A 的 rec 只寫追蹤月數（例如 `f/u 3m`）時用預設建議句，其他寫法照原文放進 Recommendation 並提醒；C、D、E 沒有 Recommendation 段落，rec 原文放在 Impression 最後一條；(3) B、D 的肺部異常寫進 Lungs and Pleura／Lungs 段落，取代該段正常句（B 的正常句也寫了肋膜）；(4) B 沒有放 `other:` 的段落，目前回報錯誤請改用格式 E；(5) 勾選表附在自由文字後面（已做，勾選「附上肺癌勾選表」）：依範例空一行接在 Impression 後面，字數以合併後全文計算，超過 4000 字只提醒；合併後超過 4000 字時報告系統要怎麼處理（拆成兩份？）待確認
 - 醫師輸入模擬測試（2026/12/22，45 組虛構輸入）發現的問題：(1) 格式 A、C 全部正常（只填 CMP、沒有異常）時，設定檔沒有「全部正常」的 Impression 句，目前 Impression 留空並提醒，請提供原文；(2) C、D、E 沒有 Recommendation 段落，rec 目前照關鍵字原文放成 Impression 最後一條（例如 `2. f/u 6m`、`2. no f/u needed`），請提供各格式追蹤建議的寫法（D 只有 `follow up 12m` 有句型）；(3) CMP 是否接受民國年（例如 `115/06/18`），目前回報「比較日期無法辨識」；(4) D 的追蹤句 `follow-up in 12 months …` 改依範例 report_04、20 接在 Impression 最後一條下面、不編號（原本印成 `2. follow-up …`），範例該行前面有一格空白，目前不印空白，是否要保留；(5) 格式 E 的多個 `other:` 改合成一段 `Others`、放在第一個 other 的位置（原本每行各印一個 `Others:` 標題）；(6) 報告檢查第 4 項新增「正常句與異常描述矛盾」（例如 `other: enlarged subcarinal LN` 與正常句 `No mediastinal or hilar lymphadenopathy.` 並存），比對的器官與寫法在 `app/report_checks.py`（淋巴結、肋膜積水、氣胸、心包膜積液、心臟變大、骨頭、新的或有變化）是否足夠；長期做法是否改為有異常時不印該器官的正常句（需醫師提供拆開的正常句原文）
+
+### C. 上線前必須確認
+
+會印出可能錯誤的分期或判讀，而且系統沒有提醒。能改成 B 類做法的先改；不能改的集中成是非題，一次問完。
+
+- 目前沒有。
+
+### 上線前試用（約 15 分鐘，取代逐條確認）
+
+- 醫師用去識別化或虛構的內容產生幾份報告（至少含一份附勾選表的），貼進報告系統，確認版面、換行與字數沒有問題。
+- 告訴醫師哪些是暫定寫法，以及每份報告仍須審閱後才簽發。
+- 說好回報方式：哪個格式、哪裡不對、應該怎麼寫；不附病人資料。上線初期每週主動詢問一次「最常手動改哪裡」。

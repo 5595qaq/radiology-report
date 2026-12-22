@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.lung_form import OPTIONS, T0_WARNING, LungForm, form_tnm, generate
+from app.lung_form import OPTIONS, T0_M1_WARNING, T0_WARNING, TIS_M1_ERROR, LungForm, form_tnm, generate
 from app.lung_form import _render as render
 from app.staging import stage
 
@@ -157,10 +157,36 @@ def test_t0_m0_outputs_form_with_warning(n):
     assert "■T0:" in result.text
 
 
-def test_t0_with_m1_still_staged_without_warning():
-    result = generate(form(t={"T0"}, n={"N1"}, m={"M1a"}))
-    assert last_line(result.text) == f"{IMP_PREFIX}T0N1M1a, stage IVA (AJCC 9th edition)."
-    assert T0_WARNING not in result.warnings
+# ---------- T0＋M1 照印分期並提醒；Tis＋M1 互相矛盾，請醫師修正勾選（人 2026/12/23 要求） ----------
+
+@pytest.mark.parametrize("n", ["N0", "N1", "N3", "NX"])
+@pytest.mark.parametrize("m, group", [("M1a", "IVA"), ("M1b", "IVA"), ("M1c1", "IVB"), ("M1c2", "IVB")])
+def test_t0_with_m1_staged_with_warning(n, m, group):
+    result = generate(form(t={"T0"}, n={n}, m={m}))
+    assert result.errors == ()
+    assert last_line(result.text) == f"{IMP_PREFIX}T0{n}{m}, stage {group} (AJCC 9th edition)."
+    assert result.warnings == (T0_M1_WARNING,)
+
+
+@pytest.mark.parametrize("n", ["N0", "N1", "N3", "NX"])
+@pytest.mark.parametrize("m", ["M1a", "M1b", "M1c1", "M1c2"])
+def test_tis_with_m1_asks_to_fix(n, m):
+    result = generate(form(t={"Tis"}, n={n}, m={m}))
+    assert result.text is None
+    assert result.errors == (TIS_M1_ERROR,)
+
+
+def test_tis_with_m1_reports_subdivision_too():
+    """一次列出所有原因：M1c、N2 未細分照報。"""
+    result = generate(form(t={"Tis"}, n={"N2"}, m={"M1c"}))
+    assert result.text is None
+    assert set(result.errors) == {TIS_M1_ERROR, "N2 需細分為 N2a 或 N2b", "M1c 需細分為 M1c1 或 M1c2"}
+
+
+def test_tx_with_m1_still_staged():
+    result = generate(form(t={"Tx"}, n={"N1"}, m={"M1a"}))
+    assert last_line(result.text) == f"{IMP_PREFIX}TXN1M1a, stage IVA (AJCC 9th edition)."
+    assert result.warnings == ()
 
 
 def test_t0_m0_api_returns_text_and_warning():
@@ -185,6 +211,10 @@ def test_every_single_choice_agrees_with_stage(t, n, m):
     result = generate(form(t={t}, n={n}, m={m}))
     tnm = form_tnm(form(t={t}, n={n}, m={m}))
     expected = stage(*tnm.parts)
+    if t == "Tis" and m.startswith("M1"):   # stage() 不看 T，勾選表要求修正勾選
+        assert result.text is None
+        assert TIS_M1_ERROR in result.errors
+        return
     if n == "N2":  # IMP 要印出 N，所以有 M1 時（stage() 不看 N）N2 也要細分
         assert result.text is None
         # T0 的「無原發腫瘤證據」只提醒、不列為錯誤
