@@ -392,3 +392,38 @@ def test_contradiction_check_ignores_lung_form():
     """勾選表的選項（Pleural effusion 等）不是醫師的描述。"""
     text = read(FORM_SAMPLE)
     assert _conflicts(text) == []
+
+
+# code review 找到的寫法
+@pytest.mark.parametrize(
+    "findings, impression",
+    [
+        ("No significant interval change of the mediastinal lymphadenopathy.", "Stable mediastinal lymphadenopathy."),
+        ("Osteolytic lesion in T5 without pathologic fracture.", "Osteolytic lesion in T5."),
+        ("Increased RUL nodule, no other new abnormalities.", "RUL nodule."),
+        ("Increased interstitial markings in both lower lobes, stable.\r\n"
+         "No new abnormalities or significant interval changes are observed.", "Interstitial markings."),
+        ("Decreased lung volume of LUL.\r\nNo new abnormalities or significant interval changes.", "Volume loss."),
+    ],
+)
+def test_no_false_contradiction_review_cases(findings, impression):
+    assert _conflicts(_report(findings, impression)) == []
+
+
+@pytest.mark.parametrize(
+    "abnormal",
+    ["Subcarinal LN enlarged, 1.8 cm.", "Mediastinal lymph nodes are enlarged.", "Right hilar lymph node, 1.8 cm."],
+)
+def test_lymph_node_written_after_the_node(abnormal):
+    text = _report(f"Mediastinum:\r\nNo mediastinal or hilar lymphadenopathy.\r\n\r\nOthers:\r\n{abnormal}")
+    assert len(_conflicts(text)) == 1
+
+
+def test_sentence_without_space_after_period():
+    text = _report("Pleura:\r\nNo pleural effusions or pneumothoraces.\r\n\r\nOthers:\r\nNo pneumothorax.Small left pleural effusion.")
+    assert len(_conflicts(text)) == 1
+
+
+def test_lns_abbreviation_still_one_sentence():
+    text = _report("Lymph Nodes:no mediastinum enlarged L.Ns.\r\n\r\nOthers:\r\nEnlarged right paratracheal LN, 12 mm.")
+    assert [i.line for i in _conflicts(text)] == [2]
