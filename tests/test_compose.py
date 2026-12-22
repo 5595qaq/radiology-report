@@ -71,6 +71,14 @@ def test_format_example_parses_and_composes(fmt):
     assert result.errors == (), result.errors
 
 
+def test_format_e_example_shows_findings_on_separate_other_lines():
+    """格式 E 的範例示範不同發現分開寫成多行 other，每行各算一項。"""
+    from app.compose import FORMAT_EXAMPLES
+    from app.keywords import parse_keywords
+    parsed = parse_keywords(f"格式: E\n{FORMAT_EXAMPLES['E']}\n")
+    assert len(parsed.other) >= 2
+
+
 # ---------- 格式 A、C：段落位置 ----------
 
 def test_format_a_lobe_and_other_paragraphs():

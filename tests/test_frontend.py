@@ -262,3 +262,12 @@ def test_keyword_help_explains_where_differential_ends():
     help_row = help_row[:help_row.index("</td>")]
     for word in ("rule out", "DDx", "D/D", "differential", "分號", "大小", "stable"):
         assert word in help_row, word
+
+
+def test_keyword_help_says_one_finding_per_other_line():
+    """不同發現寫在同一行 other 會被當成同一項，Impression 寫成一條（例如 calcification with … plate）。"""
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    row = html[html.index("<tr><th>other</th>"):]
+    row = row[:row.index("</tr>")]
+    assert "同一行" in row and "Impression" in row
+    assert row.count("<code>other:") >= 2      # 範例示範兩個發現分兩行
