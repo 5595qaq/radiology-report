@@ -135,6 +135,50 @@ def test_format_e_keeps_input_order():
     assert text.index("Others:\r\nA.") < text.index("Right Upper Lobe:\r\nB.")
 
 
+def test_format_e_merges_other_paragraphs_into_one_others():
+    """醫師輸入模擬測試：兩行 other: 原本印出兩個「Others:」標題。合成一段，放在第一個 other 的位置。"""
+    text = ok("格式: E\nother: a\nRUL: b\nother: c\n",
+              paragraphs=[other("A."), lobe("Right Upper Lobe", "B."), other("C.")], impression=["x"])
+    assert text.count("Others:") == 1
+    assert "Others:\r\nA.\r\nC.\r\n" in text
+    assert text.index("Others:") < text.index("Right Upper Lobe:\r\nB.")
+
+
+# ---------- D 的追蹤句：依醫師範例接在最後一條下面、不編號 ----------
+
+D_TAIL = "follow-up in 12 months may be appropriate to confirm stability."
+D_KW = "格式: D\nRML: dense nodule 3.5mm\nrec: follow up 12m\n"
+
+
+def test_format_d_followup_tail_is_unnumbered_after_items():
+    """report_04：1.、2. 之後接一行不編號的 follow-up in 12 months ...。"""
+    text = ok(D_KW, fields={"clinical_info": "x"}, paragraphs=[lobe("Right Middle Lobe", "Nodule.")],
+              impression=["Coronary calcification.", "Dense nodule in RML.", D_TAIL])
+    assert ("IMPRESSION:\r\n1. Coronary calcification.\r\n2. Dense nodule in RML.\r\n" + D_TAIL) in text
+    assert "3. " not in text
+
+
+def test_format_d_followup_tail_with_single_item():
+    """report_20：只有一條時不編號，下一行接追蹤句。"""
+    text = ok(D_KW, fields={"clinical_info": "x"}, paragraphs=[lobe("Right Middle Lobe", "Nodule.")],
+              impression=["Dense nodule in RML.", D_TAIL])
+    assert ("IMPRESSION:\r\nDense nodule in RML.\r\n" + D_TAIL) in text
+
+
+def test_format_d_edited_tail_is_numbered_like_other_items():
+    """醫師改過那一句就當一般條目，不猜它是不是追蹤句。"""
+    text = ok(D_KW, fields={"clinical_info": "x"}, paragraphs=[lobe("Right Middle Lobe", "Nodule.")],
+              impression=["Dense nodule in RML.", "Follow-up in 6 months."])
+    assert "1. Dense nodule in RML.\r\n2. Follow-up in 6 months." in text
+
+
+def test_tail_sentence_not_special_without_followup_rec():
+    """關鍵字沒有 rec: follow up 12m 時，同一句也只是一般條目。"""
+    text = ok("格式: D\nRML: dense nodule 3.5mm\n", fields={"clinical_info": "x"},
+              paragraphs=[lobe("Right Middle Lobe", "Nodule.")], impression=["Dense nodule in RML.", D_TAIL])
+    assert "2. " + D_TAIL in text
+
+
 # ---------- Recommendation ----------
 
 def test_format_a_followup_only_rec_uses_default_sentence():

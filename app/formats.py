@@ -141,6 +141,7 @@ class ReportInput(BaseModel):
     sections: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     paragraphs: list[Paragraph] = Field(default=[], max_length=MAX_ITEMS)
     impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
+    impression_tail: Text | None = None   # 接在 Impression 最後、不編號的一行（D 的追蹤句，依範例 report_04、20）
     recommendation: Text | None = None
 
 
@@ -261,10 +262,12 @@ def render(data: ReportInput) -> ReportResult:
         for n, item in enumerate(items, 1):
             first, *rest = _lines(item)
             out.extend([f"{n}. {first}", *rest])
-    elif fmt.all_normal and not any_entered and not _fields_missing(fmt.all_normal, fields):
+    elif fmt.all_normal and not any_entered and not data.impression_tail and not _fields_missing(fmt.all_normal, fields):
         out.extend(_lines(fmt.all_normal.format_map(fields)))
     else:
         warnings.append("Impression 尚未輸入")
+    if data.impression_tail and data.impression_tail.strip():
+        out.extend(_lines(data.impression_tail))
     out.append("")
 
     # ---------- Recommendation ----------

@@ -5,7 +5,9 @@
 - 肺葉段落：格式有 lung 段落位置（A、C）就各自成段；否則（B、D）合併寫進第一個 lung 類段落，取代正常句。
 - other 段落：格式有 other 段落位置（A、C）就合成一段，標題 "Others"（借用格式 D 的原文標題）；
   否則寫進 other 類段落（D 的 Others）；都沒有（B）就回報錯誤，不丟掉內容。
-- E（自由格式）依輸入順序各自成段。
+- E（自由格式）肺葉依輸入順序各自成段；other 合成一段 Others，放在第一個 other 的位置。
+D 的追蹤句（rec: follow up 12m 的句型）依範例 report_04、20 接在 Impression 最後一條下面、不編號；
+醫師改過那一句就當一般條目。
 有 lung_form 時，依勾選結果由規則產生肺癌勾選表，空一行接在自由文字後面（依範例
 data/samples/lung_form/example_with_free_text.txt）；勾選表有錯誤時整份不產生，字數以合併後的全文計算。
 錯誤與提醒訊息不回填輸入內容（spec「Log」）。
@@ -22,6 +24,7 @@ from app.checks import MAX_CHARS, char_count
 from app.formats import FORMATS, MAX_ITEMS, Format, Key, Paragraph, ReportInput, ReportResult, Text, render
 from app.keywords import parse_keywords
 from app.lung_form import LungForm, generate as generate_form
+from app.phrases import apply_phrases
 
 OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待醫師確認，見 docs/spec.md）
 
@@ -180,9 +183,13 @@ def compose(req: ComposeRequest) -> ReportResult:
     sections: dict[str, str] = {}
     entered = [p for p in req.paragraphs if p.text.strip()]
     if fmt.free:
+        others = [p.text.strip() for p in entered if p.kind == "other"]
         for p in entered:
-            title = p.title if p.kind == "lobe" else OTHERS_TITLE
-            paragraphs.append(Paragraph(title=title or "", text=p.text, group="lung" if p.kind == "lobe" else "other"))
+            if p.kind == "lobe":
+                paragraphs.append(Paragraph(title=p.title or "", text=p.text, group="lung"))
+            elif others:   # 第一個 other 的位置放整段 Others，之後的 other 已併入
+                paragraphs.append(Paragraph(title=OTHERS_TITLE, text="\n".join(others), group="other"))
+                others = []
     else:
         for kind, group in (("lobe", "lung"), ("other", "other")):
             items = [p for p in entered if p.kind == kind]
@@ -205,6 +212,10 @@ def compose(req: ComposeRequest) -> ReportResult:
 
     # ---------- Impression 與 Recommendation ----------
     impression = [i for i in req.impression if i.strip()]
+    tail = apply_phrases(parsed).impression_tail
+    impression_tail = None
+    if tail and impression and impression[-1].strip() == tail:
+        impression_tail = impression.pop().strip()
     recommendation = None
     rec = (req.recommendation or "").strip()
     if rec:
@@ -225,7 +236,8 @@ def compose(req: ComposeRequest) -> ReportResult:
     if errors:
         return ReportResult(None, tuple(errors), tuple(warnings))
     result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
-                                impression=impression, recommendation=recommendation))
+                                impression=impression, impression_tail=impression_tail,
+                                recommendation=recommendation))
     warnings += [w for w in result.warnings if w != _OVER]
     if result.text is None:
         return ReportResult(None, tuple(_label(e) for e in result.errors), tuple(warnings))
