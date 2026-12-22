@@ -3,6 +3,29 @@
 給醫師與院內聯絡人看的變更摘要，新版放最上面。每次發版前在這裡新增一段 `## x.y.z`，
 更新程式會在更新完成後顯示該段內容。用一般用語寫「醫師會看到什麼不同」，不寫程式細節。
 
+## 0.3.0
+
+這一版主要讓 AI 寫的句子更忠於關鍵字，並在更多情況下提醒醫師留意。
+
+### 關鍵字寫法
+- 鑑別診斷不再被逗號拆開：`R/O`（或 `c/r/o`、`rule out`、`DDx`、`D/D`、`differential`）後面用逗號接的診斷算同一項，例如 `R/O infection, inflammation or metastasis`。報告會寫成「Differential diagnosis includes …」，不會只挑一個寫成 suggested。遇到分號、大小、`prev` 或 `stable`、`new` 這類詞就結束。
+- `other:` 一行寫一個發現；不同的發現請分開寫成多行，否則 Impression 會把它們寫成同一條。畫面上的說明與範例已更新。
+- 寫成 `both lungs:`、`Bil:`、`Lt lung:` 時，錯誤訊息會提示改寫成多個肺葉（例如 `RUL/RML/RLL: …`），或寫在 `other:` 後面。
+- 同一行又寫了另一個肺葉的發現（例如 `RML: nodule 8mm; LUL: 3mm nodule`）時，會提醒分行寫，以免寫進錯的段落。
+
+### AI 寫的句子：新增的標示
+- 判讀語氣和關鍵字不同時會標示：關鍵字沒有卻寫了 suspected、likely（例如 `pneumonia` 被寫成「Pneumonia is suspected」），或關鍵字有 likely、R/O、unlikely、`?` 卻沒寫出來。
+- Impression 漏掉關鍵字的判讀（例如漏了 rule out malignancy、likely meta）時，會標示在那一條。
+- 句子裡留著 R/O、c/r/o、s/o、f/u 這類縮寫時會標示，請改成完整寫法。
+- `GGN` 寫成 ground-glass nodule 不再被誤標示。AIS、MIA、AAH 分開判斷，例如 AIS 被寫成 minimally invasive adenocarcinoma 一定會被標示。
+
+### 院內聯絡人
+- 可以限制只有指定的電腦能使用：在 `env.sh` 設定 `ALLOWED_CLIENTS`（單一 IP 或網段）。不在清單內的電腦會看到「這台電腦沒有使用權限」和它的 IP。沒設定時和以前一樣，所有電腦都能連。
+- 安裝說明（`docs/deploy.md`）新增：用 Mac mini 的名稱（例如 `radiology-mac.local`）開啟網頁，以及設定 HTTPS 憑證的步驟。
+
+### 仍在等醫師確認
+- 格式 C、D、E 的追蹤建議（`rec:`）目前照關鍵字原文放在 Impression 最後一條（例如 `f/u 3m`），請在貼上前改寫，或告訴我們希望的寫法。
+
 ## 0.2.0
 
 第一個可以試用的版本。輸入關鍵字與勾選，產生報告草稿；醫師審閱、修改後，複製貼回報告系統。
