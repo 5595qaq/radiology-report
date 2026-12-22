@@ -168,6 +168,14 @@ def test_t0_with_m1_staged_with_warning(n, m, group):
     assert result.warnings == (T0_M1_WARNING,)
 
 
+@pytest.mark.parametrize("n, m", [({"N0"}, "M1c"), ({"N2"}, "M1a"), (set(), "M1a"), ({"N0", "N1"}, "M1a")])
+def test_t0_with_m1_no_printed_warning_when_blocked(n, m):
+    """有錯誤而沒有產生勾選表時，不可提醒「總分期已印出」。"""
+    result = generate(form(t={"T0"}, n=n, m={m}))
+    assert result.text is None and result.errors
+    assert T0_M1_WARNING not in result.warnings
+
+
 @pytest.mark.parametrize("n", ["N0", "N1", "N3", "NX"])
 @pytest.mark.parametrize("m", ["M1a", "M1b", "M1c1", "M1c2"])
 def test_tis_with_m1_asks_to_fix(n, m):

@@ -348,14 +348,14 @@ def generate(form: LungForm) -> FormResult:
         # M 未定時 stage() 依 M0 檢查 T、N；醫師若要的是 M1，那些錯誤不成立，只保留需細分的提醒
         stage_errors = [e for e in stage_errors if e in SUBDIVIDE.values()]
     warnings = check(form)
-    if tnm.parts[0] == "T0" and has_m1:
-        warnings = (*warnings, T0_M1_WARNING)
     if T0_ERROR in stage_errors:   # 只提醒，不擋輸出；其他錯誤照常
         stage_errors.remove(T0_ERROR)
         warnings = (*warnings, T0_WARNING)
     errors += stage_errors
     if errors:
         return FormResult(text=None, errors=tuple(errors), warnings=warnings)
+    if tnm.parts[0] == "T0" and has_m1:   # 確定會印出總分期才提醒
+        warnings = (*warnings, T0_M1_WARNING)
     return FormResult(text=_render(form, tnm.tnm, result.stage), errors=(), warnings=warnings)
 
 
