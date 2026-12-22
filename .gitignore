@@ -9,3 +9,6 @@ logs/
 dist/
 # 未去識別化的原始資料不要放進版本控制
 data/raw/
+# Claude Code 的個人設定（專案共用的放 .claude/settings.json）
+.claude/settings.local.json
+CLAUDE.local.md
