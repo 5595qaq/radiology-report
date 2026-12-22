@@ -184,3 +184,19 @@ def test_report_clear_also_clears_lung_form():
     clear = code[code.index("function clearAll()"):code.index("async function init()")]
     assert 'el("attach-lung-form").checked = false' in clear
     assert "fillForm({})" in clear
+
+
+def test_report_copy_disabled_while_newer_draft_pending():
+    """醫師改過報告後又有新的組合結果（勾選表改了、LLM 完成）：取代或保留之前不能複製，避免貼上舊的勾選表。"""
+    code = report_js()
+    update = code[code.index("function updateCopy()"):code.index("async function onCopy()")]
+    assert "pendingText === null" in update
+    html = client.get("/").text
+    assert 'id="report-keep"' in html
+
+
+def test_report_apply_rechecks_copy():
+    """按「以最新草稿取代」後要重新判斷能否複製（否則一直停用）。"""
+    code = report_js()
+    set_report = code[code.index("function setReport("):code.index("function resetReport()")]
+    assert "updateCopy()" in set_report

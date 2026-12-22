@@ -248,9 +248,12 @@
     showList("report-warnings", data.warnings || []);
     const text = data.text || null;
     if (text && edited && text !== composedText) {
-      pendingText = text;              // 醫師改過報告：不直接蓋掉，讓醫師決定
+      pendingText = text;              // 醫師改過報告：不直接蓋掉，讓醫師決定（決定前不能複製）
       el("report-update").hidden = false;
-    } else if (!edited) {
+    } else if (edited) {
+      pendingText = null;              // 又變回和報告框來源相同的結果（例如勾選改回去）
+      el("report-update").hidden = true;
+    } else {
       setReport(text);
     }
     updateCopy();
@@ -263,6 +266,7 @@
     el("report-update").hidden = true;
     el("report-text").value = text ? text.replace(/\r\n/g, "\n") : "";
     scheduleCheck(0);
+    updateCopy();
   }
 
   function resetReport() {
@@ -327,7 +331,9 @@
 
   function updateCopy() {
     // LLM 還沒完成、關鍵字改過但還沒重新產生時不能複製，避免貼上未完成或舊的草稿
-    const ready = finished() && composeOk && !keywordsChanged() && el("report-text").value.trim() !== "";
+    // 有還沒套用的新結果（醫師改過報告後勾選表改了、LLM 才完成）時不能複製，避免貼上舊的內容
+    const ready = finished() && composeOk && pendingText === null && !keywordsChanged()
+      && el("report-text").value.trim() !== "";
     el("report-copy").disabled = !ready;
     el("report-text").classList.toggle("stale", keywordsChanged());
   }
@@ -398,6 +404,13 @@
       scheduleCheck();
     });
     el("report-apply").addEventListener("click", () => setReport(pendingText));
+    el("report-keep").addEventListener("click", () => {
+      // 醫師明確選擇保留自己的修改：以新結果為比較基準，之後相同的結果不再提示
+      composedText = pendingText;
+      pendingText = null;
+      el("report-update").hidden = true;
+      updateCopy();
+    });
     // 附上勾選表：勾選、勾選表分頁的勾選或新／修訂切換改變時重新組合
     let formTimer = null;
     const recomposeForm = () => {
