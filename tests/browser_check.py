@@ -63,6 +63,7 @@ try:
         ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=f"http://localhost:{PORT}")
         page = ctx.new_page()
         page.goto(f"http://{ip}:{PORT}/")
+        page.click("#app-lung")  # 預設分頁是自由文字報告
         check(f"http://{ip} 不是安全環境（navigator.clipboard 不可用）", page.evaluate("!window.isSecureContext"))
         page.wait_for_selector('input[name="t"][value="T4_nodule"]')
         check("版本號顯示", page.text_content("#version") != "—")
@@ -96,6 +97,7 @@ try:
         reader.evaluate("navigator.clipboard.writeText('')")
         secure = ctx.new_page()
         secure.goto(f"http://localhost:{PORT}/")
+        secure.click("#app-lung")
         secure.wait_for_selector('input[name="t"][value="T1a"]')
         secure.fill("#imaging-date", "2026/09/30")
         for field, value in [("modality", "CT"), ("location", "RLL"), ("t", "T4_nodule"), ("n", "N2b"), ("m", "M1c1")]:

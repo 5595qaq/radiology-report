@@ -19,7 +19,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.checks import MAX_CHARS, char_count
-from app.formats import ReportInput, render
+from app.compose import FIELD_LABELS, ComposeRequest, compose, input_fields
+from app.formats import FORMATS, ReportInput, render
 from app.keywords import parse_keywords
 from app.llm import DEFAULT_QUEUE_TIMEOUT, LLMClient, MisconfiguredClient
 from app.report_checks import check_report
@@ -134,6 +135,27 @@ def report(data: ReportInput) -> dict:
     result = render(data)
     logger.info("report format=%s ok=%s errors=%d warnings=%d",
                 data.format, result.text is not None, len(result.errors), len(result.warnings))
+    return {
+        "text": result.text,
+        "errors": list(result.errors),
+        "warnings": list(result.warnings),
+        "chars": char_count(result.text) if result.text else 0,
+        "max_chars": MAX_CHARS,
+    }
+
+
+@router.get("/report/fields")
+def report_fields() -> dict:
+    """各格式要另外填的欄位（關鍵字沒有涵蓋的，例如 B 的原發癌）。"""
+    return {f: [{"name": n, "label": FIELD_LABELS[n]} for n in input_fields(f)] for f in FORMATS}
+
+
+@router.post("/report/compose")
+def report_compose(request: ComposeRequest) -> dict:
+    """關鍵字＋草稿結果 → 完整自由文字報告（段落位置、Recommendation 都由規則決定）。"""
+    result = compose(request)
+    logger.info("report_compose ok=%s paragraphs=%d errors=%d warnings=%d",
+                result.text is not None, len(request.paragraphs), len(result.errors), len(result.warnings))
     return {
         "text": result.text,
         "errors": list(result.errors),

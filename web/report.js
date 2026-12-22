@@ -1,0 +1,392 @@
+// 自由文字報告的畫面：關鍵字 → 產生草稿（/api/drafts，排隊與輪詢）→ 組合完整報告（/api/report/compose）
+// → 醫師修改 → 報告檢查（/api/report/check）→ 複製（CRLF）。
+// 段落位置、正常句、Recommendation 全部由後端規則決定，這裡只負責畫面。
+// 不使用任何瀏覽器儲存（本機儲存、cookie 等）：關鍵字、草稿與報告只放在這個分頁的記憶體，關閉即消失。
+// 複製沿用 app.js 的 copyText（先載入 app.js）。
+"use strict";
+
+(() => {
+  const el = (id) => document.getElementById(id);
+  const POLL_MS = 1500;
+  const SOURCE_LABELS = {
+    phrase: "常見句型",
+    llm: "LLM",
+    keywords: "關鍵字原文（LLM 未使用）",
+    pending: "產生中，暫放關鍵字原文",
+  };
+
+  let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
+  const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
+  let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
+  let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
+  let pollTimer = null;
+  let composeSeq = 0;
+  let composedText = null;    // 最近一次組合的報告（CRLF）
+  let pendingText = null;     // 醫師改過報告後才回來的新組合結果，等醫師決定是否取代
+  let edited = false;         // 報告框被醫師修改過
+  let checkTimer = null;
+  let fieldTimer = null;
+  let statusTimer = null;
+
+  // ---------- 共用 ----------
+
+  function showList(id, items) {
+    el(id).replaceChildren(...items.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+  }
+
+  async function request(path, body) {
+    const options = body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    };
+    try {
+      const response = await fetch(path, options);
+      const data = await response.json().catch(() => null);
+      if (response.status === 404 && path.startsWith("/api/drafts/")) return { notFound: true };
+      if (!data || (!response.ok && !data.errors)) {
+        return { errors: [`伺服器回應錯誤（${response.status}），請稍後再試`] };
+      }
+      return data;
+    } catch (e) {
+      return { errors: ["無法連線到伺服器"] };
+    }
+  }
+
+  function formatOf(text) {
+    const m = text.match(/^\s*格式\s*[:：]\s*([A-Ea-e])\s*$/m);
+    return m ? m[1].toUpperCase() : null;
+  }
+
+  // ---------- 格式欄位 ----------
+
+  function renderFields() {
+    const fields = formatFields[formatOf(el("keywords").value)] || [];
+    const box = el("report-fields");
+    const current = [...box.querySelectorAll("input")].map((i) => i.name).join(",");
+    if (current === fields.map((f) => f.name).join(",")) return;
+    box.replaceChildren(...fields.map((f) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.name = f.name;
+      input.autocomplete = "off";
+      input.value = fieldValues[f.name] || "";
+      label.append(f.label, input);
+      return label;
+    }));
+  }
+
+  function currentFields(format) {
+    const out = {};
+    for (const f of formatFields[format] || []) {
+      const value = (fieldValues[f.name] || "").trim();
+      if (value) out[f.name] = value;
+    }
+    return out;
+  }
+
+  // ---------- 草稿 ----------
+
+  function setStatus(text) {
+    el("draft-status").textContent = text;
+  }
+
+  function statusText(data) {
+    if (data.status === "queued") return `排隊中，前面還有 ${data.ahead} 份`;
+    if (data.status === "running") return "LLM 產生中…";
+    if (data.status === "failed") return "LLM 未完成，異常句暫放關鍵字原文";
+    return "草稿完成";
+  }
+
+  function finished() {
+    return draft && draft.result && (draft.id === null || draft.status === "done" || draft.status === "failed");
+  }
+
+  function renderDraft() {
+    const view = el("draft-view");
+    if (!draft || !draft.result) {
+      view.replaceChildren();
+      showList("draft-warnings", []);
+      return;
+    }
+    const nodes = [];
+    const sentence = (text, issues) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      const out = [p];
+      if (issues.length) {
+        p.className = "flagged";
+        const ul = document.createElement("ul");
+        ul.className = "issues";
+        ul.replaceChildren(...issues.map((i) => {
+          const li = document.createElement("li");
+          li.textContent = i;
+          return li;
+        }));
+        out.push(ul);
+      }
+      return out;
+    };
+    const heading = (title, source) => {
+      const h = document.createElement("h3");
+      h.textContent = title;
+      if (source) {
+        const span = document.createElement("span");
+        span.className = "source";
+        span.textContent = `（${SOURCE_LABELS[source] || source}）`;
+        h.appendChild(span);
+      }
+      return h;
+    };
+    for (const para of draft.result.paragraphs) {
+      nodes.push(heading(para.title || "Others", para.source));
+      for (const s of para.sentences) nodes.push(...sentence(s.text, s.issues));
+    }
+    if (draft.result.impression.length) {
+      nodes.push(heading("Impression", null));
+      for (const i of draft.result.impression) {
+        const [p, ...rest] = sentence(i.text, i.issues);
+        const span = document.createElement("span");
+        span.className = "source";
+        span.textContent = `（${SOURCE_LABELS[i.source] || i.source}）`;
+        p.appendChild(span);
+        nodes.push(p, ...rest);
+      }
+    }
+    view.replaceChildren(...nodes);
+    showList("draft-warnings", draft.result.warnings || []);
+  }
+
+  async function generate() {
+    const keywords = el("keywords").value;
+    if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
+    const seq = ++draftSeq;
+    clearTimeout(pollTimer);
+    draft = null;
+    resetReport();
+    renderDraft();
+    showList("keyword-errors", []);
+    setStatus("送出中…");
+    el("generate").disabled = true;
+    const data = await request("/api/drafts", { text: keywords });
+    if (seq !== draftSeq) return;
+    el("generate").disabled = false;
+    if (data.errors && data.errors.length) {
+      setStatus("");
+      showList("keyword-errors", data.errors);
+      return;
+    }
+    draft = { keywords, id: data.id, status: data.status, result: data.result };
+    setStatus(statusText(data));
+    renderDraft();
+    compose();
+    if (!finished()) pollTimer = setTimeout(() => poll(seq), POLL_MS);
+  }
+
+  async function poll(seq) {
+    if (seq !== draftSeq || !draft) return;
+    const data = await request(`/api/drafts/${encodeURIComponent(draft.id)}`);
+    if (seq !== draftSeq) return;
+    if (data.notFound) {
+      draft.status = "failed";
+      setStatus("找不到這份草稿（可能已逾時或服務重新啟動），請重新產生");
+      updateCopy();
+      return;
+    }
+    if (data.errors && data.errors.length) {
+      setStatus(`${data.errors[0]}，稍後自動重試`);
+      pollTimer = setTimeout(() => poll(seq), POLL_MS * 2);
+      return;
+    }
+    draft.status = data.status;
+    setStatus(statusText(data));
+    if (data.result) {
+      draft.result = data.result;
+      renderDraft();
+      compose();
+      return;
+    }
+    pollTimer = setTimeout(() => poll(seq), POLL_MS);
+  }
+
+  // ---------- 組合報告 ----------
+
+  async function compose() {
+    if (!draft || !draft.result) return;
+    const seq = ++composeSeq;
+    const format = formatOf(draft.keywords);
+    const result = draft.result;
+    const data = await request("/api/report/compose", {
+      keywords: draft.keywords,
+      fields: currentFields(format),
+      paragraphs: result.paragraphs.map((p) => ({
+        kind: p.kind, title: p.title, text: p.sentences.map((s) => s.text).join(" "),
+      })),
+      impression: result.impression.map((i) => i.text),
+      recommendation: result.recommendation,
+    });
+    if (seq !== composeSeq) return;  // 只用最新一次的結果
+    showList("report-errors", data.errors || []);
+    showList("report-warnings", data.warnings || []);
+    const text = data.text || null;
+    if (text && edited && text !== composedText) {
+      pendingText = text;              // 醫師改過報告：不直接蓋掉，讓醫師決定
+      el("report-update").hidden = false;
+    } else if (!edited) {
+      setReport(text);
+    }
+    updateCopy();
+  }
+
+  function setReport(text) {
+    composedText = text;
+    pendingText = null;
+    edited = false;
+    el("report-update").hidden = true;
+    el("report-text").value = text ? text.replace(/\r\n/g, "\n") : "";
+    scheduleCheck(0);
+  }
+
+  function resetReport() {
+    ++composeSeq;
+    composedText = null;
+    pendingText = null;
+    edited = false;
+    el("report-update").hidden = true;
+    el("report-text").value = "";
+    el("report-text").classList.remove("stale");
+    showList("report-errors", []);
+    showList("report-warnings", []);
+    showList("report-checks", []);
+    updateCopy();
+  }
+
+  // ---------- 檢查與字數 ----------
+
+  function reportText() {
+    return el("report-text").value.replace(/\r\n|\r|\n/g, "\r\n");
+  }
+
+  function scheduleCheck(delay = 500) {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(check, delay);
+    updateChars();
+  }
+
+  async function check() {
+    const text = reportText();
+    if (!text.trim()) {
+      showList("report-checks", []);
+      return;
+    }
+    const data = await request("/api/report/check", { text });
+    if (text !== reportText()) return;  // 檢查途中又改過：等下一次
+    if (data.errors && data.errors.length) {
+      showList("report-checks", data.errors);
+      return;
+    }
+    showList("report-checks", (data.issues || []).map((i) => (i.line ? `第 ${i.line} 行：${i.message}` : i.message)));
+  }
+
+  function updateChars() {
+    const text = el("report-text").value;
+    const chars = el("report-chars");
+    if (!text) {
+      chars.textContent = "";
+      return;
+    }
+    const count = [...text.replace(/\r\n/g, "\n")].length;  // 換行算一字（與後端 char_count 相同）
+    chars.textContent = `字數 ${count} / 4000`;
+    chars.classList.toggle("over", count > 4000);
+  }
+
+  // ---------- 複製 ----------
+
+  function keywordsChanged() {
+    return draft !== null && el("keywords").value !== draft.keywords;
+  }
+
+  function updateCopy() {
+    // LLM 還沒完成、關鍵字改過但還沒重新產生時不能複製，避免貼上未完成或舊的草稿
+    const ready = finished() && !keywordsChanged() && el("report-text").value.trim() !== "";
+    el("report-copy").disabled = !ready;
+    el("report-text").classList.toggle("stale", keywordsChanged());
+  }
+
+  async function onCopy() {
+    let message;
+    if (el("report-copy").disabled) {
+      message = "草稿尚未完成，請稍候再按";
+    } else {
+      message = (await copyText(reportText())) ? "已複製" : "複製失敗，請手動選取報告文字複製";
+    }
+    el("report-copy-status").textContent = message;
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => { el("report-copy-status").textContent = ""; }, 3000);
+  }
+
+  // ---------- 分頁與啟動 ----------
+
+  function showApp(name) {
+    el("report-app").hidden = name !== "report";
+    el("lung-app").hidden = name !== "lung";
+    el("lung-modes").hidden = name !== "lung";
+    el("app-report").classList.toggle("active", name === "report");
+    el("app-lung").classList.toggle("active", name === "lung");
+  }
+
+  function clearAll() {
+    ++draftSeq;
+    clearTimeout(pollTimer);
+    draft = null;
+    el("keywords").value = "";
+    for (const name of Object.keys(fieldValues)) delete fieldValues[name];
+    el("report-fields").replaceChildren();
+    showList("keyword-errors", []);
+    setStatus("");
+    el("generate").disabled = false;
+    renderDraft();
+    resetReport();
+  }
+
+  async function init() {
+    el("app-report").addEventListener("click", () => showApp("report"));
+    el("app-lung").addEventListener("click", () => showApp("lung"));
+    const data = await request("/api/report/fields");
+    if (data.errors) {
+      showList("keyword-errors", ["無法載入格式欄位，請重新整理頁面"]);
+    } else {
+      formatFields = data;
+    }
+    el("keywords").addEventListener("input", () => {
+      renderFields();
+      updateCopy();
+      if (keywordsChanged()) setStatus("關鍵字已修改，請重新產生草稿");
+    });
+    el("keywords").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        generate();
+      }
+    });
+    el("report-fields").addEventListener("input", (event) => {
+      fieldValues[event.target.name] = event.target.value;
+      clearTimeout(fieldTimer);
+      fieldTimer = setTimeout(compose, 300);
+    });
+    el("report-text").addEventListener("input", () => {
+      edited = el("report-text").value.replace(/\n/g, "\r\n") !== composedText;
+      updateCopy();
+      scheduleCheck();
+    });
+    el("report-apply").addEventListener("click", () => setReport(pendingText));
+    el("generate").addEventListener("click", generate);
+    el("clear-report").addEventListener("click", clearAll);
+    el("report-copy").addEventListener("click", onCopy);
+    showApp("report");
+  }
+
+  init();
+})();

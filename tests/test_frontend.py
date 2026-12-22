@@ -80,3 +80,52 @@ def test_load_original_ignores_stale_paste():
     load = code[code.index("async function loadOriginal()"):code.index("// ---------- 複製")]
     assert '$("original").value !== text' in load
     assert '$("copy").disabled = true' in load
+
+
+# ---------- 自由文字報告（web/report.js） ----------
+
+def report_js() -> str:
+    return (WEB_DIR / "report.js").read_text(encoding="utf-8")
+
+
+def test_report_page_loads_after_app_js():
+    """report.js 沿用 app.js 的 copyText，必須在 app.js 之後載入。"""
+    html = client.get("/").text
+    assert html.index('src="/static/app.js"') < html.index('src="/static/report.js"')
+    assert client.get("/static/report.js").status_code == 200
+
+
+def test_report_page_uses_the_api():
+    code = report_js()
+    for path in ("/api/drafts", "/api/drafts/", "/api/report/compose", "/api/report/check", "/api/report/fields"):
+        assert f'"{path}' in code or f"`{path}" in code, path
+
+
+def test_report_copy_uses_crlf():
+    """報告框（textarea）的換行是 LF，複製前轉成 CRLF（CLAUDE.md 規則 3）。"""
+    code = report_js()
+    assert 'replace(/\\r\\n|\\r|\\n/g, "\\r\\n")' in code
+    assert "copyText(reportText())" in code
+
+
+def test_report_copy_disabled_until_draft_finished_and_keywords_unchanged():
+    """LLM 還沒完成、或關鍵字改過還沒重新產生時不能複製，避免貼上未完成或舊的草稿。"""
+    code = report_js()
+    update = code[code.index("function updateCopy()"):code.index("async function onCopy()")]
+    assert "finished()" in update and "!keywordsChanged()" in update
+    assert 'el("report-copy").disabled = !ready' in update
+
+
+def test_report_does_not_overwrite_doctor_edits():
+    """醫師改過報告後才回來的新草稿不直接覆蓋，改為提示「以最新草稿取代」。"""
+    code = report_js()
+    compose = code[code.index("async function compose()"):code.index("function setReport(")]
+    assert "pendingText = text" in compose
+    assert 'el("report-update").hidden = false' in compose
+
+
+def test_report_ignores_stale_responses():
+    """重新產生或清除後，舊的輪詢與組合結果作廢。"""
+    code = report_js()
+    assert "seq !== draftSeq" in code[code.index("async function poll("):]
+    assert "seq !== composeSeq" in code

@@ -8,14 +8,52 @@
 </head>
 <body>
   <header>
-    <h1>胸部 CT 報告草稿 — 肺癌勾選表</h1>
+    <h1>胸部 CT 報告草稿</h1>
     <nav class="mode" role="tablist">
+      <button type="button" id="app-report" class="active" role="tab">自由文字報告</button>
+      <button type="button" id="app-lung" role="tab">肺癌勾選表</button>
+    </nav>
+    <nav class="mode" id="lung-modes" role="tablist" hidden>
       <button type="button" id="mode-new" class="active" role="tab">新勾選表</button>
       <button type="button" id="mode-revise" role="tab">修訂分期</button>
     </nav>
   </header>
 
-  <main>
+  <main id="report-app">
+    <section id="keyword-pane">
+      <label for="keywords">關鍵字（一行一項：格式、CMP、肺葉縮寫、other、rec）</label>
+      <textarea id="keywords" rows="9" spellcheck="false" autocomplete="off"
+                placeholder="格式: A&#10;CMP: 2023/12/18&#10;RUL: post-op thickening + stitches, stable&#10;LLL: part solid nodule 16.3mm, prev 35mm, response&#10;other: internal fixation plate, L clavicle&#10;rec: biopsy or imaging 3m"></textarea>
+      <div id="report-fields"></div>
+      <div class="row">
+        <button type="button" id="generate">產生草稿</button>
+        <button type="button" id="clear-report">全部清除</button>
+        <span id="draft-status" role="status"></span>
+      </div>
+      <p class="hint">Ctrl＋Enter 也可產生。關鍵字與草稿只暫存在這個分頁，關閉即消失。</p>
+      <ul id="keyword-errors" class="messages error"></ul>
+      <div id="draft-view"></div>
+      <ul id="draft-warnings" class="messages warning"></ul>
+    </section>
+
+    <section id="report-pane">
+      <ul id="report-errors" class="messages error"></ul>
+      <ul id="report-warnings" class="messages warning"></ul>
+      <div class="toolbar">
+        <button type="button" id="report-copy" disabled>複製</button>
+        <span id="report-copy-status" role="status"></span>
+        <span id="report-chars"></span>
+      </div>
+      <p id="report-update" class="notice" hidden>
+        草稿已更新，但下方報告已被修改。
+        <button type="button" id="report-apply">以最新草稿取代</button>
+      </p>
+      <textarea id="report-text" spellcheck="false" aria-label="報告草稿（可直接修改）"></textarea>
+      <ul id="report-checks" class="messages warning" aria-label="報告檢查"></ul>
+    </section>
+  </main>
+
+  <main id="lung-app" hidden>
     <section id="form-pane">
       <div id="revise-box" hidden>
         <label for="original">貼上原勾選表（從報告系統複製，含 IMP）</label>
@@ -82,5 +120,6 @@
       .catch(() => {});
   </script>
   <script src="/static/app.js"></script>
+  <script src="/static/report.js"></script>
 </body>
 </html>
