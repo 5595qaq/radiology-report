@@ -256,3 +256,20 @@ def test_differential_after_ro_stays_one_item(value, items):
 def test_sizes_still_found_with_ro():
     r = ok("格式: E\nRUL: cavity lesion 55.4mm, R/O infection, inflammation or metastasis\n")
     assert r.findings[0].sizes == (Size("55.4", "mm"),)
+
+
+# code review：鑑別診斷遇到大小、prev、狀態詞就結束，不吞掉後面的關鍵字
+@pytest.mark.parametrize("value, items", [
+    ("mass 3cm, R/O meta, granuloma, increased in size", ("mass 3cm", "R/O meta, granuloma", "increased in size")),
+    ("nodule 8mm, R/O meta, granuloma, stable", ("nodule 8mm", "R/O meta, granuloma", "stable")),
+    ("GGO, R/O AIS, prev 3mm, now 6mm", ("GGO", "R/O AIS", "prev 3mm", "now 6mm")),
+    ("nodule, R/O meta, new", ("nodule", "R/O meta", "new")),
+    ("nodule, R/O meta, granuloma, f/u 3m", ("nodule", "R/O meta, granuloma", "f/u 3m")),
+])
+def test_differential_ends_at_size_prev_or_status(value, items):
+    assert ok(f"格式: E\nRUL: {value}\n").findings[0].items == items
+
+
+def test_size_after_differential_is_current_not_prev():
+    f = ok("格式: E\nRUL: GGO, R/O AIS, prev 3mm, now 6mm\n").findings[0]
+    assert f.sizes == (Size("6", "mm"),) and f.prev_sizes == (Size("3", "mm"),)
