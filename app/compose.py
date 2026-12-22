@@ -53,7 +53,8 @@ FORMAT_EXAMPLES = {
     "B": "RUL: nodule 5mm, likely meta\nrec: chest CT f/u 3m",
     "C": "CMP: 2023/12/18\nLUL: GGO 4 mm, stable",
     "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
-    "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification",
+    "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification\n"
+         "other: internal fixation plate, L clavicle",
 }
 
 # 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
