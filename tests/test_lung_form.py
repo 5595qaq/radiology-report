@@ -130,3 +130,74 @@ def test_tnm_must_be_complete_single_line(tnm):
     """IMP 不可留白或混入換行（換行會破壞 CRLF）；分期失敗的情況由呼叫端先處理。"""
     with pytest.raises(ValueError):
         render(SAMPLE_FORM, tnm=tnm, stage="IVB")
+
+
+# ---------- 可填文字的欄位：Imaging Protocol、Location Other、6. Other findings ----------
+
+def lines_of(form: LungForm) -> list[str]:
+    return render(form, tnm="T4N2bM1c1", stage="IVB").split("\r\n")
+
+
+def template_lines() -> list[str]:
+    return TEMPLATE.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+
+
+def test_text_fields_fill_blanks_and_keep_rest_of_template():
+    form = SAMPLE_FORM.model_copy(update=dict(
+        protocol="contrast-enhanced, 1 mm", location={"RLL", "Other"}, location_other="left hilum",
+        other_findings="Old TB in RUL.\nEmphysema."))
+    lines = lines_of(form)
+    assert "   Imaging Protocol: contrast-enhanced, 1 mm " in lines        # ____ 後的空白照模板保留
+    assert lines[5].endswith("■Other: left hilum ")
+    i = lines.index("6. Other findings:")
+    assert lines[i + 1:i + 4] == ["  Old TB in RUL.", "  Emphysema.", "= = = = = ="]   # 每行接在模板的兩格空白後
+    # 其他行與沒填文字時完全相同
+    plain = lines_of(SAMPLE_FORM.model_copy(update=dict(location={"RLL", "Other"})))
+    changed = {3, 5, i + 1}
+    rest = [l for n, l in enumerate(lines) if n not in changed and n != i + 2]
+    assert rest == [l for n, l in enumerate(plain) if n not in changed]
+
+
+def test_empty_text_fields_print_template_blanks():
+    for value in (None, "", "   "):
+        form = SAMPLE_FORM.model_copy(update=dict(protocol=value, other_findings=value))
+        lines = lines_of(LungForm(**form.model_dump()))
+        assert "   Imaging Protocol: ____ " in lines
+        i = lines.index("6. Other findings:")
+        assert lines[i + 1:i + 3] == ["  ", "= = = = = ="]
+
+
+def test_other_findings_blank_lines_and_trailing_lines():
+    form = LungForm(**{**SAMPLE_FORM.model_dump(), "other_findings": "a\r\n\r\n  b  \n\n\n"})
+    lines = lines_of(form)
+    i = lines.index("6. Other findings:")
+    assert lines[i + 1:i + 5] == ["  a", "  ", "    b  ", "= = = = = ="]   # 結尾空行去掉，其餘照寫
+
+
+@pytest.mark.parametrize("update, message", [
+    (dict(location_other="hilum"), "有填 Other 部位時要勾選 Location 的 Other"),
+    (dict(protocol="a\nb"), "Imaging Protocol 不可換行"),
+    (dict(location={"Other"}, location_other="a\r\nb"), "Location Other 不可換行"),
+    (dict(other_findings="x\n= = = = = =\ny"), "Other findings 不可包含勾選表的分隔線或標題"),
+    (dict(other_findings="Imaging Report Form for the Lung Cancer 肺癌"), "Other findings 不可包含勾選表的分隔線或標題"),
+    (dict(protocol="x" * 1001), None),
+    (dict(other_findings="x" * 4001), None),
+])
+def test_text_field_validation(update, message):
+    with pytest.raises(ValidationError) as exc:
+        LungForm(**{**SAMPLE_FORM.model_dump(), **update})
+    if message:
+        assert message in str(exc.value)
+
+
+def test_other_checked_without_text_prints_blank():
+    form = LungForm(**{**SAMPLE_FORM.model_dump(), "location": {"Other"}})
+    assert lines_of(form)[5].endswith("■Other: ____ ")
+
+
+def test_tnm_in_doctor_text_not_replaced():
+    """code review：醫師的文字裡出現 {tnm} 不可被換成分期，只換模板的 IMP 行。"""
+    form = LungForm(**{**SAMPLE_FORM.model_dump(), "protocol": "see {tnm}", "other_findings": "{tnm} x"})
+    lines = lines_of(form)
+    assert "   Imaging Protocol: see {tnm} " in lines and "  {tnm} x" in lines
+    assert lines[-1] == "Lung cancer, preliminary imaging staging T4N2bM1c1, stage IVB (AJCC 9th edition)."

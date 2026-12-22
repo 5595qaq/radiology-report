@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator, model_validator
 
 from app.staging import OCCULT, STAGE_GROUPS, SUBDIVIDE, stage, unchecked
 
@@ -77,6 +77,22 @@ OPTIONS: list[tuple[str, str, str]] = [
 
 # 只接受半形數字（\d 在 Python 會比對全形數字，例如中文輸入法打出的 ５.１）
 _SIZE_RE = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+# 勾選表的標題與分隔線（載入模板時核對）。Other findings 不可包含，否則修訂分期讀不回原勾選表
+FORM_TITLE = "Imaging Report Form for the Lung Cancer 肺癌"
+FORM_SEP = "= = = = = ="
+OTHER_INDENT = "  "          # 模板「6. Other findings:」下那一行；醫師的文字接在這兩格空白後
+# 上限放寬到實際不會遇到：修訂分期要能讀入以前照抄、不檢查長度的原勾選表
+MAX_LINE_TEXT = 1000         # Imaging Protocol、Location Other
+MAX_OTHER_FINDINGS = 4000    # 與一份報告的上限相同
+
+
+def _single_line(value: str | None, label: str) -> str | None:
+    if value is None or not value.strip():
+        return None
+    if "\r" in value or "\n" in value:
+        raise ValueError(f"{label} 不可換行")
+    return value          # 照寫，不去前後空白（與修訂分期讀回的原文一致）
 _DATE_RE = re.compile(r"[0-9]{4}/[0-9]{2}/[0-9]{2}")
 # IMP 的 T／N／M，例如 T4N2bM1c1、TXN0M0
 _TNM_RE = re.compile(r"T[0-9A-Za-z]+N[0-9A-Za-z]+M[0-9A-Za-z]+")
@@ -94,6 +110,35 @@ class LungForm(BaseModel):
     t: set[TOption] = set()
     n: set[NOption] = set()
     m: set[MOption] = set()
+    # 可填文字的欄位（沒填印模板的 ____ 或空白行）
+    protocol: Annotated[str, StringConstraints(max_length=MAX_LINE_TEXT)] | None = None
+    location_other: Annotated[str, StringConstraints(max_length=MAX_LINE_TEXT)] | None = None
+    other_findings: Annotated[str, StringConstraints(max_length=MAX_OTHER_FINDINGS)] | None = None
+
+    @field_validator("protocol")
+    @classmethod
+    def _protocol(cls, v: str | None) -> str | None:
+        return _single_line(v, "Imaging Protocol")
+
+    @field_validator("location_other")
+    @classmethod
+    def _location_other(cls, v: str | None) -> str | None:
+        return _single_line(v, "Location Other")
+
+    @field_validator("other_findings")
+    @classmethod
+    def _other_findings(cls, v: str | None) -> str | None:
+        """換行統一成 \n、去掉結尾的空行；空白或只有空白時視為沒填。"""
+        if v is None:
+            return None
+        lines = v.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if not lines:
+            return None
+        if any(line.strip() in (FORM_SEP, FORM_TITLE) for line in lines):
+            raise ValueError("Other findings 不可包含勾選表的分隔線或標題")
+        return "\n".join(lines)
 
     @field_validator("imaging_date")
     @classmethod
@@ -119,6 +164,8 @@ class LungForm(BaseModel):
             raise ValueError("勾選 Measurable 時要填大小")
         if self.size != "measurable" and self.size_cm is not None:
             raise ValueError("有填大小時要勾選 Measurable")
+        if self.location_other is not None and "Other" not in self.location:
+            raise ValueError("有填 Other 部位時要勾選 Location 的 Other")
         return self
 
     def is_checked(self, field: str, value: str) -> bool:
@@ -136,6 +183,14 @@ def _load_template() -> list[str]:
     for after, (field, value, prefix) in zip(boxes, OPTIONS):
         if not after.startswith(prefix):
             raise RuntimeError(f"勾選表模板的 □ 順序與程式不符（{field}={value} 預期接 {prefix!r}）")
+    # 可填文字的位置：Imaging Protocol、Location Other 的 ____，以及 6. Other findings 下的空白行
+    blanks = [i for i, line in enumerate(lines) if BLANK in line]
+    other = lines.index("6. Other findings:") if "6. Other findings:" in lines else -1
+    if (lines[0] != FORM_TITLE or lines.count(FORM_SEP) != 1 or len(blanks) != 2
+            or any(lines[i].count(BLANK) != 1 for i in blanks)
+            or "Imaging Protocol: " + BLANK not in lines[blanks[0]] or "Other: " + BLANK not in lines[blanks[1]]
+            or other < 0 or lines[other + 1] != OTHER_INDENT or other + 2 != lines.index(FORM_SEP)):
+        raise RuntimeError("勾選表模板的標題、分隔線或可填文字的位置與程式不符；模板是否被修改？")
     return lines
 
 
@@ -308,14 +363,32 @@ def _render(form: LungForm, tnm: str, stage: str | None) -> str:
     if stage is not None and stage not in STAGE_GROUPS:
         raise ValueError("IMP 的總分期無法辨識")
     imp = imp_staging(tnm, stage)
-    return CRLF.join(line.replace("{tnm}", imp) for line in fill_template(form))
+    lines = fill_template(form)
+    # 只換分隔線之後（模板的 IMP 行）的 {tnm}：醫師的文字都在分隔線之前（Other findings 不可包含分隔線）
+    sep = lines.index(FORM_SEP)
+    return CRLF.join(lines[:sep + 1] + [line.replace("{tnm}", imp) for line in lines[sep + 1:]])
+
+
+_PROTOCOL_LINE, _LOCATION_LINE = (i for i, line in enumerate(TEMPLATE_LINES) if BLANK in line)
+_OTHER_FINDINGS_LINE = TEMPLATE_LINES.index("6. Other findings:") + 1
 
 
 def fill_template(form: LungForm) -> list[str]:
-    """模板每一行填入 ■□、檢查日期與大小；{tnm} 留給呼叫端。"""
+    """模板每一行填入 ■□、檢查日期、大小與可填文字的欄位；{tnm} 留給呼叫端。
+
+    先依模板填 ■□ 與佔位符，最後才填醫師的文字：文字裡的 □、____、{…} 不會被當成模板處理。
+    """
     marks = iter(CHECKED if form.is_checked(field, value) else UNCHECKED for field, value, _ in OPTIONS)
     out = []
-    for line in TEMPLATE_LINES:
+    for n, line in enumerate(TEMPLATE_LINES):
         line = "".join(next(marks) if ch == UNCHECKED else ch for ch in line)
-        out.append(line.replace("{imaging_date}", form.imaging_date).replace("{size_cm}", form.size_cm or BLANK))
+        line = line.replace("{imaging_date}", form.imaging_date).replace("{size_cm}", form.size_cm or BLANK)
+        if n in (_PROTOCOL_LINE, _LOCATION_LINE):
+            text = form.protocol if n == _PROTOCOL_LINE else form.location_other
+            i = line.index(BLANK)
+            line = line[:i] + (text or BLANK) + line[i + len(BLANK):]
+        elif n == _OTHER_FINDINGS_LINE and form.other_findings is not None:
+            out += [OTHER_INDENT + text for text in form.other_findings.split("\n")]
+            continue
+        out.append(line)
     return out

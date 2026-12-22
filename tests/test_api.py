@@ -198,3 +198,21 @@ def test_revised_model_level_errors_are_labelled():
 def test_missing_revised_form_message():
     body = client.post("/api/lung-form/revise", json={"original_text": "x", "conf_date": "2026/11/12"}).json()
     assert body["errors"] == ["請填修訂版勾選"]
+
+
+def test_lung_form_text_fields_via_api():
+    body = client.post("/api/lung-form", json={
+        "imaging_date": "2026/09/30", "modality": ["CT"], "location": ["Other"], "size": "measurable",
+        "size_cm": "5.1", "t": ["T3_size"], "n": ["N0"], "m": ["M0"], "protocol": "thin section",
+        "location_other": "hilum", "other_findings": "Old TB."}).json()
+    assert body["errors"] == []
+    assert "Imaging Protocol: thin section " in body["text"] and "■Other: hilum " in body["text"]
+    assert "6. Other findings:\r\n  Old TB.\r\n" in body["text"]
+
+
+def test_lung_form_text_field_errors_are_fixed_messages():
+    r = client.post("/api/lung-form", json={"imaging_date": "2026/09/30", "location_other": "SENTINEL_1234"})
+    assert r.status_code == 422
+    assert r.json()["errors"] == ["有填 Other 部位時要勾選 Location 的 Other"]
+    r = client.post("/api/lung-form", json={"imaging_date": "2026/09/30", "protocol": "SENTINEL_1234\n"})
+    assert r.json()["errors"] == ["Imaging Protocol 不可換行"]

@@ -188,7 +188,7 @@ rec: biopsy or imaging 3m
 - Tis 或 T0 搭配 M1 時（Tis 依定義只有 N0、M0），包括 Tis 同時勾 N1–N3 再加 M1（例如 `TisN1M1a`）：目前依「有 M1 時不看 T、N」印出 IVA／IVB，是否改為請醫師修正勾選
 - 「T 分期取所有勾選條件中最高者」是否也適用於 TX、T0、Tis：目前這三項與其他 T 同時勾選時回報「T 勾選了多個類別」（例如 Tis＋T1a 不自動取 T1a）
 - N、M 勾了多個類別時是否也取最高者（例如 M1a 胸膜積水＋M1b 單一胸外轉移 → M1b；N1＋N2a → N2a）：目前回報「勾選了多個類別」請醫師只留一個
-- 勾選表 Location 勾「Other」時，`Other: ____` 是否要填部位文字（目前照模板印 `____`）；`Imaging Protocol: ____` 是否需要填寫
+- 勾選表可填文字的欄位（已提供輸入欄位，見 `docs/decisions.md` 2026/12/22）寫法待確認：(1) `Imaging Protocol`、Location `Other` 的文字取代 `____`，後面的空白照模板保留，沒填仍印 `____`；Location 勾 Other 但沒填部位時印 `____`，是否要提醒；(2) 「6. Other findings:」下每行前面加兩格空白（接在模板那一行的兩格空白後），是否符合報告系統的寫法
 - 勾選表 Size 勾「Non-measurable」或未勾時，`Measurable: ____ cm` 的大小欄怎麼印（目前印 `____`）
 - Impression 是否一律由異常 Findings 編號重寫；建議句是醫師指定還是可依發現類型預設
 - 自由文字報告的版面：標題與內容是否一律分兩行（C 的 `Study Type:`、D 的 `3.Vessels:` 原文寫在同一行）；D 段落編號第 2 項原文為 `2,Mediastinum`，目前統一印 `2.`；Impression 只有一條時不編號是否可以
