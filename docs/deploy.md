@@ -91,8 +91,8 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    # log 保留天數（1–3650），預設 30；設定有誤時用 30 天並在 app.log 提醒：
    # export LOG_RETENTION_DAYS=30
    export PORT=8000
-   # 啟用 HTTPS 時：
-   # export SSL_CERTFILE=/path/cert.pem SSL_KEYFILE=/path/key.pem
+   # 啟用 HTTPS 時（產生憑證見下方「連線網址與 HTTPS」）：
+   # export SSL_CERTFILE="$HOME/radiology-report/certs/cert.pem" SSL_KEYFILE="$HOME/radiology-report/certs/key.pem"
    # 只允許這些電腦連線（逗號分隔，可寫單一 IP 或網段）；不設定則全部允許：
    # export ALLOWED_CLIENTS="10.0.0.23, 10.0.5.0/24"
    ```
@@ -114,11 +114,64 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 
 注意：LaunchAgent 要在該帳號**登入後**才會啟動。Mac mini 重開機後若沒有人登入，服務不會執行；需設定自動登入，或改為 LaunchDaemon（需要管理員權限）。待院內 IT 確認。
 
+## 連線網址與 HTTPS（院內 IT，一次）
+
+醫師電腦用**名稱**開啟 Mac mini（例如 `https://radiology-mac.local:8000`），不要用 IP。Mac mini 的 IP 換了，名稱會自動指到新的 IP，憑證也不必重做。Mac mini 的 IP 仍建議請 IT 做 DHCP 保留，名稱查不到時可以用 IP 開啟。
+
+### 1. 設定 Mac mini 的 `.local` 名稱（Bonjour，macOS 內建）
+
+1. 到「系統設定 → 一般 → 共享」，在最下方「本機主機名稱」按「編輯」，改成好認的名稱，例如 `radiology-mac`（只用英文字母、數字和 `-`，不要空白或中文）。也可以在終端機執行：
+   ```
+   sudo scutil --set LocalHostName radiology-mac
+   scutil --get LocalHostName        # 確認
+   ```
+   名稱要獨特（例如加上科別或院區），不要和院內其他 Mac 重複。網路上已有同名的裝置時，macOS 會自動改成 `radiology-mac-2` 之類而不通知，醫師的書籤和憑證就對不上了；重開機或換網路後若有問題，先用 `scutil --get LocalHostName` 確認名稱沒變。
+2. 在**醫師電腦**測試：命令提示字元執行 `ping radiology-mac.local`，或用瀏覽器開 `http://radiology-mac.local:8000`。
+   - 能開：之後都用這個名稱，跳到第 2 步。
+   - 查不到名稱：`.local` 名稱只在同一個網段內有效，有些院內網路也會擋這類廣播。請 IT 在院內 DNS 加一筆名稱指向 Mac mini 的固定 IP（例如 `radiology-report.<院內網域>`），下面的憑證改用那個名稱；或者直接用 IP。
+
+### 2. 產生 HTTPS 憑證（mkcert）
+
+院內若有自己的憑證機構（CA），請 IT 用那個名稱發憑證，跳過這一步和第 3 步，直接把憑證路徑寫進 `env.sh`。沒有的話用 mkcert 自己做：
+
+1. 在 Mac mini 安裝 mkcert（`brew install mkcert`）。Mac mini 不能連網時，在別台電腦下載 mkcert 的 macOS 執行檔（GitHub 上 FiloSottile/mkcert 的 Releases，Apple Silicon 選 `darwin-arm64`），用 USB 帶進來，再在終端機執行（檔名照實際下載的版本）：
+   ```
+   sudo mkdir -p /usr/local/bin
+   sudo cp /Volumes/<USB 名稱>/mkcert-v1.4.4-darwin-arm64 /usr/local/bin/mkcert
+   sudo chmod +x /usr/local/bin/mkcert
+   sudo xattr -d com.apple.quarantine /usr/local/bin/mkcert   # 解除「無法驗證開發者」的封鎖；出現 No such xattr 可忽略
+   mkcert -version                                            # 確認能執行
+   ```
+2. 產生憑證（第一次執行時 mkcert 會自動建立 CA）。憑證要包含醫師實際輸入的名稱；另外加上 Mac mini 的固定 IP，名稱查不到時用 IP 開啟也不會有警告。**不需要**在 Mac mini 執行 `mkcert -install`：那會讓 Mac mini 本身也信任這個 CA，而 Mac mini 本機用 `http://127.0.0.1:8000` 開啟即可：
+   ```
+   mkdir -p ~/radiology-report/certs && cd ~/radiology-report/certs
+   mkcert -cert-file cert.pem -key-file key.pem radiology-mac.local <Mac mini IP> localhost 127.0.0.1
+   chmod 600 key.pem
+   ```
+3. 在 `env.sh` 加入下面兩行，然後重啟服務（`launchctl kickstart -k gui/$(id -u)/local.radiology-report`）：
+   ```
+   export SSL_CERTFILE="$HOME/radiology-report/certs/cert.pem"
+   export SSL_KEYFILE="$HOME/radiology-report/certs/key.pem"
+   ```
+
+### 3. 讓醫師電腦信任這個 CA（每台醫師電腦一次）
+
+1. 在 Mac mini 執行 `mkcert -CAROOT`，找到那個資料夾裡的 **`rootCA.pem`**，複製到醫師電腦，改名為 `rootCA.crt`。
+   - ⚠️ **只複製 `rootCA.pem`。同一個資料夾的 `rootCA-key.pem` 絕對不可以離開 Mac mini**：拿到它的人可以替任何網站做出醫師電腦會信任的憑證。
+2. 在醫師電腦雙擊 `rootCA.crt` → 「安裝憑證」→ 存放位置選「本機電腦」（需要系統管理員）→「將所有憑證放入以下的存放區」→「受信任的根憑證授權單位」→ 完成。
+3. 關掉瀏覽器全部視窗再打開，開 `https://radiology-mac.local:8000`：網址列沒有警告，表示完成。Chrome、Edge 使用 Windows 的憑證；Firefox 若仍顯示警告，需在 Firefox 的憑證設定另外匯入 `rootCA.crt`。
+
+### 4. 之後的維護
+
+- mkcert 做的憑證約兩年多到期（`openssl x509 -in ~/radiology-report/certs/cert.pem -noout -enddate` 查到期日）。到期前在 Mac mini 重做第 2 步的 `mkcert -cert-file …` 那一行並重啟服務即可；醫師電腦不必重新安裝 CA（CA 有效期約十年）。
+- 改了 Mac mini 的名稱，或憑證裡寫的 IP 變了：同樣重做那一行並重啟。只用名稱開啟的話，IP 變了不影響。
+- 新增醫師電腦：做第 3 步；有設 `ALLOWED_CLIENTS` 的話，也要把它的 IP 加入清單。
+
 ## 前端驗收（每次改前端後，在院內實際環境做一次）
 
 自動測試只能確認程式邏輯；剪貼簿與報告系統的貼上行為要在實際電腦確認。
 
-1. 從**醫師電腦**（不是 Mac mini 本機）的瀏覽器開啟 `http://<Mac mini IP>:8000`，頁尾顯示版本號。
+1. 從**醫師電腦**（不是 Mac mini 本機）的瀏覽器開啟 `http://<Mac mini 名稱>.local:8000`（或 `http://<Mac mini IP>:8000`），頁尾顯示版本號。
 2. 勾選一份完整的勾選表（例如 RLL、Measurable 5.1、T4 不同葉結節、N2b、M1c1），右側即時出現預覽，字數顯示「字數 … / 4000」。
 3. 按「複製」，顯示「已複製」；貼到**報告系統**，確認：
    - ■／□ 顯示正常、縮排不變；
@@ -126,7 +179,7 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    - 貼上後的字數與畫面顯示相同或接近（報告系統的字數算法待確認）。
 4. 只勾 M1c（不細分）：右側顯示錯誤、「複製」不能按。
 5. 修訂分期：切到「修訂分期」，把剛貼進報告系統的勾選表整段複製回來貼上，按「讀入原勾選表」；改勾選、填討論會日期後複製，貼回報告系統確認修訂版在上、原版在下。
-6. 若已設定 HTTPS，改用 `https://<Mac mini IP>:8000` 重做第 3 步（走瀏覽器的剪貼簿 API）。
+6. 若已設定 HTTPS，改用 `https://<Mac mini 名稱>.local:8000` 重做第 3 步（走瀏覽器的剪貼簿 API），網址列不應出現憑證警告。
 7. 自由文字報告：在「自由文字報告」分頁貼上關鍵字範例（`docs/spec.md`「關鍵字輸入格式」），填 Comparison 欄位後按「產生草稿」，確認先出現排隊或產生中的狀態、完成後報告出現且可以複製；貼到**報告系統**確認換行正確、沒有多出空行，字數與畫面相同或接近。再到「肺癌勾選表」分頁勾一份完整的勾選表，回到自由文字分頁勾「附上肺癌勾選表」，複製貼上，確認勾選表接在 Impression 後面、■／□ 與縮排正常。
 
 開發時可在 Dev Container 用 `python tests/browser_check.py` 自動跑一遍上述流程（含讀回剪貼簿比對 CRLF），但不能取代這裡的實機驗收。
@@ -139,6 +192,13 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 - 手動重啟：`launchctl kickstart -k gui/$(id -u)/local.radiology-report`
 - 「另一個視窗正在更新」但其實沒有：刪除 `~/radiology-report/.update.lock`
 - 醫師電腦顯示「這台電腦沒有使用權限」：把畫面上顯示的 IP 加到 `env.sh` 的 `ALLOWED_CLIENTS`，再手動重啟。若所有電腦都被拒絕，看 `app.log` 是否有「允許連線的設定有誤」。
+- 醫師電腦開不了 `<名稱>.local`，但用 IP 可以：名稱查不到，見「連線網址與 HTTPS」第 1 步（不同網段或網路擋了廣播，改用院內 DNS 名稱或 IP）。
+- 原本能開的 `<名稱>.local` 突然開不了或出現憑證警告：在 Mac mini 執行 `scutil --get LocalHostName`，名稱若被改成 `…-2`，表示網路上有同名裝置。把同名的裝置改名後，再把 Mac mini 改回原名（見「連線網址與 HTTPS」第 1 步）。
+- 瀏覽器顯示「你的連線不是私人連線」等憑證警告：
+  - 這台醫師電腦還沒安裝 `rootCA.crt`（見第 3 步）。
+  - 網址用的名稱或 IP 不在憑證裡（重做第 2 步，把它加進去）。
+  - 憑證已到期（見第 4 步）。
+  不要叫醫師按「繼續前往」略過警告。
 - 「更新包與這台電腦不符」：Mac mini 的 CPU（Apple Silicon／Intel）或 Python 版本與更新包不同，請開發者產生對應的更新包。
 
 ## 遠端協助
