@@ -64,6 +64,7 @@ class _Report:
     findings: list[int]              # Findings 與標頭（Impression 之前）的行索引
     findings_body: list[int]         # Findings: 之後、Impression 之前
     impression: list[int]            # Impression 到 Recommendation 之前
+    recommendation: list[int]        # Recommendation 之後
     form_start: int | None
 
 
@@ -76,7 +77,8 @@ def _split(text: str) -> _Report:
     start = next((i + 1 for i, line in enumerate(free[:imp]) if _FINDINGS.match(line)), 0)
     end = next((i for i in range(imp + 1, len(free)) if _RECOMMEND.match(free[i])), len(free))
     return _Report(lines=free, findings=list(range(imp)), findings_body=list(range(start, imp)),
-                   impression=list(range(imp, end)) if imp < len(free) else [], form_start=form_start)
+                   impression=list(range(imp, end)) if imp < len(free) else [],
+                   recommendation=list(range(end, len(free))) if imp < len(free) else [], form_start=form_start)
 
 
 def _text(report: _Report, rows: list[int]) -> str:
@@ -347,8 +349,14 @@ def _check_spelling(report: _Report) -> list[Issue]:
     return issues
 
 
+# 建議、追蹤的日期本來就在未來，不提醒「晚於今天」
+_PLANNED = re.compile(r"\b(?:follow\w*|f/u|re-?check\w*|schedul\w*|next|plan\w*|suggest\w*|recommend\w*|due)\b",
+                      re.IGNORECASE)
+
+
 def _check_dates(report: _Report, today: date) -> list[Issue]:
     issues = []
+    planned_rows = set(report.recommendation)
     for i, line in enumerate(report.lines):
         for m in _DATE.finditer(line):
             y, sep, mo, d = m.group(1), m.group(2), m.group(3), m.group(4)
@@ -360,7 +368,8 @@ def _check_dates(report: _Report, today: date) -> list[Issue]:
             except ValueError:
                 issues.append(Issue("date", "日期不存在", i + 1))
                 continue
-            if value > today:   # 比較日期、檢查日期都不會在未來（醫師輸入模擬測試：CMP 打成明年）
+            # 比較日期、檢查日期不會在未來（醫師輸入模擬測試：CMP 打成明年）；Recommendation 與追蹤句除外
+            if value > today and i not in planned_rows and not _PLANNED.search(line):
                 issues.append(Issue("date", "日期晚於今天，請確認年份", i + 1))
             if not re.fullmatch(r"[0-9]{4}/[0-9]{2}/[0-9]{2}", m.group().rstrip(".")):
                 issues.append(Issue("date", "日期格式應統一為 YYYY/MM/DD（年月日）", i + 1))

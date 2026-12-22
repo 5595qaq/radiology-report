@@ -237,6 +237,16 @@ def test_future_date_is_flagged():
     assert [(i.line, "晚於今天" in i.message) for i in issues] == [(2, True)]
 
 
+@pytest.mark.parametrize("text", [
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\nNodule.\r\n\r\nRecommendations:\r\nCT on 2027/03/22.\r\n",
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\n1. Nodule.\r\n2. Follow-up CT on 2027/03/22.\r\n",
+    "Findings:\r\nNodule.\r\n\r\nImpression:\r\nNodule, f/u 2027/03/22 suggested.\r\n",
+])
+def test_planned_future_date_is_not_flagged(text):
+    """code review：建議的追蹤日期本來就在未來。"""
+    assert kinds(check_report(text, today=date(2026, 12, 22)), "date") == []
+
+
 def test_future_date_uses_real_today_by_default():
     assert kinds(check_report(f"Findings:\r\nComparing {date.today().year + 1}/01/01.\r\n"), "date")
 
