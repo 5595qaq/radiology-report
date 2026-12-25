@@ -63,18 +63,38 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
 
 ## 首次安裝（開發者或院內 IT，一次）
 
-1. 安裝 Python 3.11（python.org 的安裝檔，或 `uv python install 3.11`）與 Ollama，下載模型。Python 的小版本要與更新包相同（3.11）。
+### 安裝前先確認
+
+- Mac mini 是 Apple Silicon（`uname -m` 顯示 `arm64`；更新包不支援 Intel），macOS 14 以上（Ollama 的需求）。
+- 有 Mac mini 的管理員帳號；醫師電腦安裝憑證也需要系統管理員。
+- 向 IT 確認：可用的連接埠（預設 8000）、Mac mini 的固定 IP、醫師電腦的 IP 或網段、能否設定自動登入。
+- Mac mini 關閉自動睡眠（「系統設定 → 能源」）。
+- 從 GitHub Release 下載更新包（儲存庫是私人的，要用有權限的帳號登入；在 Mac mini 上下載後記得登出）。
+
+Mac mini 不能上網時，先在別台電腦準備好，用 USB 帶進來：更新包、Python 3.11 與 Ollama 的 macOS 安裝檔、mkcert 執行檔、模型（在別台電腦 `ollama pull` 後，複製整個 `~/.ollama/models` 到 Mac mini 的同一位置），以及本文件。
+
+### 安裝步驟
+
+1. 安裝 Python 3.11（python.org 的安裝檔，或 `uv python install 3.11`；小版本要與更新包相同），用 `python3.11 --version` 確認。再安裝 Ollama 並設定：
+   - 下載模型：`ollama pull qwen3:8b`（目前暫用的基準模型；正式模型待 `docs/tasks.md` #13 比較後決定）
+   - 上下文長度：在 Ollama 的設定畫面調到 8192 以上（8192 是暫定值）。記憶體小於 24GB 時預設只有 4096，太長的 prompt 前面會被截掉。
+   - 關閉雲端功能：把 `~/.ollama/server.json` 的內容設為 `{"disable_ollama_cloud": true}`（檔案已有其他設定時保留，只加這一項），重新啟動 Ollama。
+   - 只聽本機：不要設定 `OLLAMA_HOST`，也不要開啟任何對網路開放的選項。`lsof -nP -iTCP:11434 -sTCP:LISTEN` 應只顯示 `127.0.0.1`。
+   - 登入時啟動：Ollama 安裝時會自動加入登入項目，在「系統設定」搜尋「登入項目」確認有開啟。
+   - 確認：執行 `ollama run qwen3:8b "hi"` 後，用 `ollama ps` 看 `CONTEXT` 是否為設定的長度、`PROCESSOR` 是否為 `100% GPU`。
+   - 模型閒置 5 分鐘會卸載，之後第一份草稿會比較慢。要常駐可執行 `launchctl setenv OLLAMA_KEEP_ALIVE -1` 再重新啟動 Ollama；重開機後要確認設定是否還在。
 2. 建立資料夾：`mkdir -p ~/radiology-report/logs`
-3. 解壓更新包到暫存位置，以 Python 3.11 執行其中的更新程式：
+3. 解壓更新包到暫存位置，以 Python 3.11 執行其中的更新程式（`V` 換成實際版本；後面的步驟也會用到，請在同一個終端機視窗執行）：
    ```
-   cd ~/Downloads && unzip radiology-report-0.1.0-darwin-arm64.zip
-   python3.11 radiology-report-0.1.0/src/deploy/update.py --bundle radiology-report-0.1.0-darwin-arm64.zip
+   V=0.3.1
+   cd ~/Downloads && unzip radiology-report-$V-darwin-arm64.zip
+   python3.11 radiology-report-$V/src/deploy/update.py --bundle radiology-report-$V-darwin-arm64.zip
    ```
-   首次安裝只安裝、不啟動，完成後可刪除暫存的解壓資料夾。
-4. （選用）建立 `~/radiology-report/env.sh`：
+   瀏覽器若已自動解壓縮而找不到 zip，請重新下載並保留 zip 檔。首次安裝只安裝、不啟動，完成後可刪除暫存的解壓資料夾。
+4. 建立 `~/radiology-report/env.sh`。`OLLAMA_MODEL`、`LLM_EXTRA_BODY` 沒設定，AI 寫句子的功能不能正常使用；`ALLOWED_CLIENTS` 沒設定，連得到的電腦都能使用，正式環境一定要設：
    ```
    export OLLAMA_URL=http://127.0.0.1:11434   # LLM 伺服器根網址，程式呼叫 /v1/chat/completions
-   export OLLAMA_MODEL=<模型名稱>
+   export OLLAMA_MODEL=qwen3:8b
    # LLM 伺服器需要金鑰時（例如 vLLM --api-key）；伺服器不在本機時 OLLAMA_URL 必須是 https：
    # export LLM_API_KEY=...
    # 生成的隨機程度，預設 0（最穩定）：
@@ -93,8 +113,8 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    export PORT=8000
    # 啟用 HTTPS 時（產生憑證見下方「連線網址與 HTTPS」）：
    # export SSL_CERTFILE="$HOME/radiology-report/certs/cert.pem" SSL_KEYFILE="$HOME/radiology-report/certs/key.pem"
-   # 只允許這些電腦連線（逗號分隔，可寫單一 IP 或網段）；不設定則全部允許：
-   # export ALLOWED_CLIENTS="10.0.0.23, 10.0.5.0/24"
+   # 只允許這些電腦連線（逗號分隔，可寫單一 IP 或網段），換成醫師電腦的 IP；不設定則全部允許：
+   export ALLOWED_CLIENTS="10.0.0.23, 10.0.5.0/24"
    ```
    `ALLOWED_CLIENTS` 的注意事項：
    - Mac mini 本機（`127.0.0.1`）一律允許；在 Mac mini 上請用 `http://127.0.0.1:8000` 開啟，若用它自己的院內 IP 開啟，也要把那個 IP 加入清單。
@@ -104,13 +124,20 @@ Mac mini 需安裝 `gh` 並以只能讀取此 repo 的權杖登入。在「終�
    - 更新程式的健康檢查預設連 `127.0.0.1`，不受影響；若在 `env.sh` 用 `RR_HEALTH_URL` 改成院內 IP 或主機名稱，那個位址也要加入清單，否則更新後健康檢查會被拒絕而還原。
    - 前面若另外架反向代理（nginx 等），程式看到的是代理的位址，請改在代理限制。
    更新程式的健康檢查會跟著 `PORT` 與 `SSL_CERTFILE` 自動調整。
-5. 設定 launchd：把 `releases/0.1.0/deploy/local.radiology-report.plist` 中的 `USERNAME` 換成帳號名稱，複製到 `~/Library/LaunchAgents/`，然後
+5. 設定 launchd（第二行把設定檔中的 `USERNAME` 換成目前的帳號名稱）：
    ```
+   mkdir -p ~/Library/LaunchAgents
+   sed "s/USERNAME/$(whoami)/g" ~/radiology-report/releases/$V/deploy/local.radiology-report.plist > ~/Library/LaunchAgents/local.radiology-report.plist
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.radiology-report.plist
    curl http://127.0.0.1:8000/health
    ```
-   看到 `{"status":"ok","version":"0.1.0"}` 即完成。
-6. 此後更新都用 `update.command`。
+   看到 `{"status":"ok","version":"0.3.1"}`（版本號與安裝的相同）表示服務已啟動；剛啟動時連不上，等幾秒再試。
+6. 照下面「連線網址與 HTTPS」設定名稱與憑證。完成前醫師電腦用 http 連線，內容在院內網路上是明文，只能輸入虛構資料。
+7. 驗收：
+   - 重開機一次，確認網頁打得開，而且 AI 能寫出異常句。
+   - 從醫師電腦做一次「前端驗收」。
+   - 執行速度測試，指令見 `bench/speed_test.py` 開頭的說明。
+8. 此後更新都用 `update.command`。
 
 注意：LaunchAgent 要在該帳號**登入後**才會啟動。Mac mini 重開機後若沒有人登入，服務不會執行；需設定自動登入，或改為 LaunchDaemon（需要管理員權限）。待院內 IT 確認。
 
