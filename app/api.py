@@ -23,6 +23,7 @@ from app.compose import ComposeRequest, compose, options as report_screen_option
 from app.formats import MAX_ITEMS, Key, ReportInput, Text, render
 from app.keywords import parse_keywords
 from app.loose import interpret
+from app.prefill import prefill
 from app.llm import DEFAULT_QUEUE_TIMEOUT, LLMClient, MisconfiguredClient
 from app.report_checks import check_report
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
@@ -129,6 +130,21 @@ def parse(request: ParseRequest) -> dict:
         for field in ("modality", "location", "t", "n", "m"):
             form[field] = sorted(form[field], key=[v for _, v, _ in OPTIONS].index)
     return {"form": form, "errors": list(parsed.errors)}
+
+
+class PrefillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: Text
+    answers: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
+
+
+@router.post("/lung-form/prefill")
+def lung_form_prefill(request: PrefillRequest) -> dict:
+    """F9：由輸入的發現預先勾選；看不出來的欄位留空，notes 說明原因。"""
+    result = prefill(request.text, request.answers)
+    logger.info("lung_form_prefill errors=%d filled=%d blank=%d", len(result.errors),
+                sum(n.filled for n in result.notes), sum(not n.filled for n in result.notes))
+    return {"form": result.form, "notes": [asdict(n) for n in result.notes], "errors": list(result.errors)}
 
 
 @router.post("/lung-form/revise")
