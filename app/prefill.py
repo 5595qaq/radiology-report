@@ -2,14 +2,16 @@
 
 只看醫師寫的內容，不看報告自動印的正常句，也不看 LLM 寫的句子：沒寫淋巴結不等於 N0，沒寫轉移不等於 M0。
 看不出來（跨兩葉、R/O、沒寫幾個轉移…）就留空並說明原因；留空時 generate() 不產生勾選表，
-所以不會印出猜的分期。原發病灶與轉移的描述用允許清單：有認不得的字就不勾（不靠列舉所有侵犯或否定的寫法）。說明只用固定文字，不回填輸入內容（spec「Log」）。
+所以不會印出猜的分期。看不懂的發現逐項列出（unclear），醫師確認「與分期無關」的才略過。原發病灶與轉移的描述用允許清單：有認不得的字就不勾（不靠列舉所有侵犯或否定的寫法）。說明只用固定文字，不回填輸入內容（spec「Log」）。
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal
 
 from app.anatomy import find_lobes, find_sides, side_of
 from app.keywords import Size
@@ -65,6 +67,13 @@ _MANY = re.compile(r"\bmultiple\b|\bseveral\b|\bnumerous\b|\bdiffuse\b|\bmetasta
 _ONE = re.compile(r"\bsingle\b|\bsolitary\b", _I)
 _OTHER_DISEASE = re.compile(r"\bcysts?\b|\bh(?:a)?emangioma\w*|\bstones?\b|\bfatty\b|\bfractur\w*|\bdegenerat\w*", _I)
 
+# 寫到轉移、惡性、侵犯、縱隔肺門或淋巴結的發現，不能由醫師按一下就當成與分期無關。
+# _INVASION 中只有 atelectasis 常是無關的（條狀塌陷），可以由醫師確認
+_STAGING = re.compile("|".join(p.pattern for p in (_META, _CANCER, _NODE, _INVASION, _N1_SITE, _SUBCARINAL, _N2_SITE, _N3_SITE))
+                      + r"|\bpalsy\b|\bparaly\w*|\bphrenic\b|\bplexus\b|\bhorner\w*|\bpancoast\b|\bSVC\b|\bvena\s+cava\b"
+                        r"|\bencroach\w*|\bcut-?off\b|\bsatellite\b", _I)
+_ATELECTASIS = re.compile(r"\batelecta\w*", _I)
+
 # 允許清單：去掉這些字之後還有字，就是認不得的描述
 _COMMON = (r"right|left|upper|middle|lower|lobes?|lungs?|pulmonary|lingula\w*|R[UML]L|L[UL]L|rt|lt|[RL]|the|an?|in|of|at|is|are|and|noted|seen"
            r"|likely|probabl[ey]|suspicious|suspected|suspicion|highly|suggest(?:ive|ing)|favou?r|consistent|compatible|for|with"
@@ -105,11 +114,24 @@ class Note:
     text: str
 
 
+Review = Literal["unrelated", "related"]          # 與分期無關；可能有關，由醫師自行勾選
+
+
+@dataclass(frozen=True)
+class Unclear:
+    """看不懂、讓 T、N、M 留空的一項發現，請醫師確認是否與分期有關。"""
+    id: str             # 由內容算出：內容改了，舊的答案就不適用
+    text: str           # 醫師寫的內容，只給畫面顯示，不可寫入 log
+    can_dismiss: bool   # False：寫到轉移、惡性、侵犯、縱隔肺門或淋巴結，只能自行勾選分期
+    value: Review | None = None
+
+
 @dataclass(frozen=True)
 class Prefill:
     form: dict          # LungForm 的欄位（不含檢查日期與可填文字的欄位）
     notes: tuple[Note, ...] = ()
     errors: tuple[str, ...] = ()
+    unclear: tuple[Unclear, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -234,6 +256,35 @@ def _others(primary: _Unit | None, units: list[_Unit], spread: _Spread) -> list[
     return [u for u in units if u is not primary and u not in spread.clean and not _harmless(u)]
 
 
+def _blocks_t(u: _Unit) -> bool:
+    return not _outside_lung(u)
+
+
+def _blocks_n(u: _Unit) -> bool:
+    return not _plain_spread(u.text)
+
+
+def _blocks_m(u: _Unit) -> bool:
+    """淋巴結由 N 處理；單純的積液另外提醒；其他看不懂或沒有結論的發現（肝結節、惡性描述）不猜。"""
+    return not (_plain_spread(u.text) and not _CANCER.search(u.text) and not _targets(u.text) & _ORGANS.keys()
+                and (_NODE.search(u.text) or _EFFUSION.search(u.text)) and not u.lung)
+
+
+def _unclear(primary: _Unit | None, units: list[_Unit], lesions: list[_Unit], spread: _Spread) -> dict[str, _Unit]:
+    """要請醫師確認的發現（id → 發現）。看不出原發病灶時不列肺部病灶：不能靠略過其他病灶決定哪個是原發。"""
+    return {_unit_id(u): u for u in _others(primary, units, spread)
+            if (_blocks_t(u) or _blocks_n(u) or _blocks_m(u)) and not (primary is None and u in lesions)}
+
+
+def _unit_id(u: _Unit) -> str:
+    return hashlib.sha256(repr((sorted(u.lobes), u.lung, u.items)).encode()).hexdigest()[:16]
+
+
+def _shown(u: _Unit) -> str:
+    """「RUL: opacity」的內容不含肺葉，顯示時補上。"""
+    return u.text if not u.lobes or _location(find_lobes(u.text)) == u.lobes else f"{'/'.join(sorted(u.lobes))}: {u.text}"
+
+
 def _outside_lung(u: _Unit) -> bool:
     """看得懂、和 T 無關的肺外發現（淋巴結、肝結節、肋膜積液）；縱隔或肺門腫塊不算。"""
     site = any(p.search(u.text) for p in (_N1_SITE, _N2_SITE, _SUBCARINAL, _N3_SITE))
@@ -316,7 +367,7 @@ def _t(primary: _Unit | None, size: str | None, units: list[_Unit], lesions: lis
         return blank("還有其他肺部病灶，看不出是不是衛星結節")
     if len(primary.lobes) > 1:
         return blank("病灶跨幾個肺葉（侵犯鄰近肺葉至少 T2a）")
-    if any(not _outside_lung(u) for u in _others(primary, units, spread)):
+    if any(_blocks_t(u) for u in _others(primary, units, spread)):
         return blank("其他發現看不出會不會影響 T")
     if invasion:
         return blank("寫了可能影響 T 的描述（侵犯、塌陷、支氣管等）")
@@ -351,7 +402,7 @@ def _n(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: li
     # 提到淋巴結或縱隔、肺門，但沒有說是轉移（包括「paratracheal lesion」）
     described = any(p.search(_affirmed(u.text)) and not _META.search(_affirmed(u.text))
                     for u in units for p in (_NODE, _N1_SITE, _N2_SITE, _SUBCARINAL, _N3_SITE))
-    unclear = [u for u in _others(primary, units, spread) if not _plain_spread(u.text)]
+    unclear = [u for u in _others(primary, units, spread) if _blocks_n(u)]
     if unclear and not any(_n_of(s, None) == "N3" for s in spread.nodes):
         return [], Note("n", False, "N：其他發現看不出會不會影響 N，請自行勾選")
     if spread.nodes:
@@ -380,7 +431,7 @@ def _is_n0(text: str) -> bool:
     return not named or "mediastinal" in sites and "hilar" in sites    # 只寫一處時，其他地方不知道
 
 
-def _m(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: list[str]) -> tuple[list[str], Note]:
+def _m(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: list[str], effusion: bool) -> tuple[list[str], Note]:
     def blank(why: str) -> tuple[list[str], Note]:
         return [], Note("m", False, f"M：{why}，請自行勾選")
 
@@ -391,10 +442,7 @@ def _m(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: li
     unclear_lung = primary in spread.lungs or any(not u.sides for u in lungs) or bool(lungs and not side)
     if m0 and (spread.organs or spread.pleura or lungs or spread.unsure_m or unclear_lung):
         return blank("有的地方寫沒有轉移，有的地方寫了轉移")
-    # 淋巴結由 N 處理；單純的積液另外提醒；其他看不懂或沒有結論的發現（肝結節、惡性描述）不猜
-    unclear = [u for u in _others(primary, units, spread)
-               if not (_plain_spread(u.text) and not _CANCER.search(u.text) and not _targets(u.text) & _ORGANS.keys()
-                       and (_NODE.search(u.text) or _EFFUSION.search(u.text)) and not u.lung)]
+    unclear = [u for u in _others(primary, units, spread) if _blocks_m(u)]
     if len(spread.organs) > 1:
         return ["M1c2"], Note("m", True, "M：M1c2（多個器官的胸外轉移）")
     if spread.unsure_m or unclear_lung:
@@ -412,7 +460,6 @@ def _m(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: li
     if spread.pleura or contralateral:
         return ["M1a"], Note("m", True, "M：M1a")
     if m0:
-        effusion = any(_EFFUSION.search(_affirmed(u.text)) for u in units)
         return ["M0"], Note("m", True, "M：M0" + ("（寫了積液，請確認不是惡性積液）" if effusion else ""))
     if any(_EFFUSION.search(_affirmed(u.text)) for u in units):
         return blank("寫了積液，看不出是不是惡性")
@@ -427,7 +474,8 @@ def _split_negative(text: str) -> list[str]:
 
 # ---------- 主流程 ----------
 
-def prefill(text: str, answers: dict[str, str] | None = None) -> Prefill:
+def prefill(text: str, answers: dict[str, str] | None = None, reviews: dict[str, Review] | None = None) -> Prefill:
+    """reviews：醫師對看不懂的發現的答案（Unclear.id → 答案）；只有這次仍列出、而且可以略過的才採用。"""
     form: dict = {"modality": [], "location": [], "size": None, "size_cm": None, "t": [], "n": [], "m": []}
     interp = interpret(text, answers)
     if interp.parsed.errors:
@@ -437,6 +485,16 @@ def prefill(text: str, answers: dict[str, str] | None = None) -> Prefill:
     lesions = _lesions(units)
     primary = _primary(lesions)
     spread = _spread(units)
+    reviews = reviews or {}
+    asked = _unclear(primary, units, lesions, spread)
+    unclear = tuple(Unclear(key, _shown(u), ok := not _STAGING.search(_ATELECTASIS.sub(" ", u.text)), reviews.get(key) if ok else None)
+                    for key, u in asked.items())
+    dismissed = [asked[q.id] for q in unclear if q.value == "unrelated"]
+    effusion = any(_EFFUSION.search(_affirmed(u.text)) for u in units)   # 略過的積液也要提醒
+    if dismissed:                                # 原發病灶不在 asked 內，不會因此改變
+        units = [u for u in units if u not in dismissed]
+        lesions = [u for u in lesions if u not in dismissed]
+        spread = _spread(units)
     # 「No A, B」看不出 B 有沒有、還沒回答時，否定句都不採用
     pending = any(q.id.startswith("negative:") and q.value in (None, "skip") for q in interp.questions)
     negatives = [] if pending else [t for n in interp.negatives for t in _split_negative(n.text)]
@@ -460,5 +518,5 @@ def prefill(text: str, answers: dict[str, str] | None = None) -> Prefill:
 
     form["t"], t_note = _t(primary, size, units, lesions, spread)
     form["n"], n_note = _n(primary, units, spread, negatives)
-    form["m"], m_note = _m(primary, units, spread, negatives)
-    return Prefill(form, (*notes, t_note, n_note, m_note))
+    form["m"], m_note = _m(primary, units, spread, negatives, effusion)
+    return Prefill(form, (*notes, t_note, n_note, m_note), unclear=unclear)

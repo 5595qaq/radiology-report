@@ -44,6 +44,9 @@
                         protocol: "protocol", "other-findings": "other_findings" };
   const manualGroups = new Set();
   const copiedGroups = new Set();   // 複製前手動改的：下一次「產生草稿」起不再沿用
+  const reviews = {};         // 看不懂的發現（id → unrelated／related），由醫師確認，每次一起送出
+  let reviewItems = [];       // 伺服器最近一次列出的項目
+  let reviewShown = "";       // 目前列出的項目；沒變就不重畫，鍵盤焦點才不會跑掉
   let prefillSeq = 0;
   let prefilling = false;     // 自動勾選的結果回來前不能複製
 
@@ -229,6 +232,12 @@
     for (const id of Object.keys(answers)) delete answers[id];
     for (const f of Object.values(formatFields).flat()) if (f.asked) delete fieldValues[f.name];
     questions = [];
+    forgetReviews();
+  }
+
+  function forgetReviews() {
+    for (const id of Object.keys(reviews)) delete reviews[id];
+    showReview([]);
   }
 
   function isNextReport(keywords) {
@@ -394,6 +403,7 @@
     ++prefillSeq;
     prefilling = false;
     showNotes([]);
+    showReview([]);
     clearTimeout(pollTimer);
     const replaces = draft && draft.id && !finished() ? draft.id : null;   // 舊的還沒完成就取消，不佔用共用的佇列
     draft = null;
@@ -457,13 +467,14 @@
     prefilling = false;
     showNotes([]);
     if (!draft || !el("attach-lung-form").checked || mode === "revise") {
+      showReview([]);
       compose();
       return;
     }
     prefilling = true;
     composeOk = false;                   // 用新的勾選重新組合之前不能複製
     updateCopy();
-    const data = await request("/api/lung-form/prefill", { text: draft.keywords, answers });
+    const data = await request("/api/lung-form/prefill", { text: draft.keywords, answers, reviews });
     if (seq !== prefillSeq) return;
     prefilling = false;
     if (mode === "revise" || !el("attach-lung-form").checked) return;   // 切換時已另外重新組合
@@ -490,6 +501,8 @@
       ...(dropped.some((g) => !manualGroups.has(g)) ? [{ text: STAGE_NOTE, filled: false }] : []),
       ...notes,
     ]);
+    if (data.unclear) showReview(data.unclear);
+    else restoreReview();
     compose();
   }
 
@@ -513,6 +526,56 @@
       li.textContent = n.filled ? `已勾選 ${n.text}` : n.text;
       return li;
     }));
+  }
+
+  // 看不懂的發現逐項請醫師確認；規則只略過確認「與分期無關」的，分期仍由後端規則決定
+  function showReview(items) {
+    reviewItems = items;
+    const box = el("prefill-review");
+    const shown = JSON.stringify(items.map((u) => [u.id, u.value]));
+    box.hidden = items.length === 0;
+    if (shown === reviewShown) return;
+    reviewShown = shown;
+    const focused = box.contains(document.activeElement) ? document.activeElement.id : "";
+    const hint = document.createElement("p");
+    hint.textContent = "系統看不懂以下發現，請逐項確認是否與肺癌分期有關（確認無關前，不會自動勾選受影響的 T、N、M）：";
+    box.replaceChildren(...(items.length ? [hint] : []), ...items.map(renderReview));
+    if (focused && el(focused)) el(focused).focus();
+  }
+
+  // 連線失敗：答案沒有生效，畫面回到伺服器最近一次的狀態，醫師可以再按一次
+  function restoreReview() {
+    for (const id of Object.keys(reviews)) delete reviews[id];
+    for (const u of reviewItems) if (u.value) reviews[u.id] = u.value;
+    reviewShown = "";
+    showReview(reviewItems);
+  }
+
+  function renderReview(u) {
+    const set = document.createElement("fieldset");
+    if (u.value) set.className = "answered";
+    const legend = document.createElement("legend");
+    legend.textContent = u.text;
+    set.appendChild(legend);
+    if (!u.can_dismiss) {
+      set.append("可能影響分期，請自行勾選 T、N、M");
+      return set;
+    }
+    for (const [value, text] of [["unrelated", "與分期無關"], ["related", "可能有關，我自行勾選"]]) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.id = `review-${u.id}-${value}`;
+      input.name = `review-${u.id}`;
+      input.checked = u.value === value;
+      input.addEventListener("change", () => {
+        reviews[u.id] = value;
+        prefillAndCompose();
+      });
+      label.append(input, ` ${text}`);
+      set.appendChild(label);
+    }
+    return set;
   }
 
   function markFormCopied() {
@@ -705,6 +768,7 @@
     ++prefillSeq;
     prefilling = false;
     showNotes([]);
+    showReview([]);
     schedule();                        // app.js：更新勾選表分頁的預覽
     for (const name of Object.keys(fieldValues)) delete fieldValues[name];
     forgetAnswers();
@@ -784,8 +848,8 @@
     });
     el("copy").addEventListener("click", markFormCopied);     // 勾選表分頁自己的複製
     document.addEventListener("original-loaded", forgetManual);   // 讀入成功才算，失敗時勾選沒變   // 勾選換成原勾選表的內容
-    el("mode-revise").addEventListener("click", recomposeForm);
-    el("clear").addEventListener("click", () => { forgetManual(); showNotes([]); recomposeForm(); });
+    el("mode-revise").addEventListener("click", () => { showReview([]); recomposeForm(); });
+    el("clear").addEventListener("click", () => { forgetManual(); forgetReviews(); showNotes([]); recomposeForm(); });
     el("goto-lung").addEventListener("click", () => showApp("lung"));
     el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);

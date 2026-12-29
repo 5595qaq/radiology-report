@@ -3,6 +3,8 @@
 # output 的句子取自 data/samples/free_text 的醫師原文（report_03、06、09，不用已知有錯誤的 01、08、11、14、19）；
 # input 的關鍵字由開發者依原文整理。原文中關鍵字沒有的內容（例如 report_09 的「R/O includes infectious...」、
 # report_03 的「without evidence of recurrent disease」）已刪去，避免教 LLM 多寫。
+# 例外：fictional 的那一個不是醫師原文，是虛構的，示範 prev 只寫 previously（不推論變大變小）、
+# R/O 的診斷接在同一句（分開寫時 LLM 會放到別的發現上），在 Findings 與 Impression 都要寫出，不相干的發現在 Impression 各寫一條（實測 qwen3:8b 沒有這個範例時會漏寫）。
 # 範例內容待醫師確認；這三份報告在任務 #13 的反向測試中要排除或另外標示（範例會讓結果偏好）。
 # 測試 test_examples_pass_the_checker 確認範例本身不會被逐句比對標示。
 
@@ -55,3 +57,31 @@
     impression:
       - {text: "Post-surgical changes in the left lower lobe consistent with prior lobectomy.", sources: [F1.1, F1.2]}
       - {text: "Atherosclerotic plaques in the coronary arteries.", sources: [O1.1]}
+
+- source: fictional
+  input:
+    comparison_date: "2024/01/05"
+    findings:
+      - id: F1
+        location: left lower lobe
+        items:
+          - {id: F1.1, text: solid nodule 9.1mm}
+          - {id: F1.2, text: prev 7mm}
+          - {id: F1.3, text: lobulated}
+          - {id: F1.4, text: "R/O infection, metastasis"}
+      - id: O1
+        location: null
+        items:
+          - {id: O1.1, text: "old fracture, R clavicle"}
+  output:
+    findings:
+      - id: F1
+        sentences:
+          - {text: "A solid nodule with lobulated margins measuring 9.1 mm, previously 7 mm, in the left lower lobe.", sources: [F1.1, F1.2, F1.3]}
+          - {text: "Differential diagnosis includes infection or metastasis.", sources: [F1.4]}
+      - id: O1
+        sentences:
+          - {text: "Old fracture of the right clavicle.", sources: [O1.1]}
+    impression:
+      - {text: "Solid nodule with lobulated margins in the left lower lobe measuring 9.1 mm, previously 7 mm, with differential diagnosis including infection or metastasis.", sources: [F1.1, F1.2, F1.3, F1.4]}
+      - {text: "Old fracture of the right clavicle.", sources: [O1.1]}

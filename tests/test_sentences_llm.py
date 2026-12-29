@@ -11,7 +11,7 @@ import pytest
 
 from app.keywords import parse_keywords
 from app.llm import LLMClient
-from app.sentences import write_sentences
+from app.sentences import HEDGE_DROPPED, write_sentences
 
 pytestmark = pytest.mark.llm
 
@@ -45,3 +45,13 @@ def test_llm_writes_sentences_for_every_finding(client):
     flagged = sum(bool(s.issues) for p in result.paragraphs for s in p.sentences)
     flagged += sum(bool(i.issues) for i in result.impression)
     print(f"被標示的句子：{flagged}；提醒：{len(result.warnings)}")
+
+
+def test_differential_is_kept_in_findings_and_impression(client):
+    """R/O 的診斷不能漏：漏了讀報告的人不知道懷疑惡性。"""
+    text = "格式: A\nCMP: 2023/12/18\nRLL: part solid nodule 16.3mm, prev 12mm, spiculated, R/O malignancy\n"
+    result = asyncio.run(write_sentences(parse_keywords(text), client))
+    assert not result.warnings, result.warnings
+    assert "malignancy" in " ".join(s.text for p in result.paragraphs for s in p.sentences)
+    assert "malignancy" in result.impression[0].text
+    assert HEDGE_DROPPED not in result.impression[0].issues

@@ -377,6 +377,16 @@ def test_examples_pass_the_checker():
     assert check_examples() == []
 
 
+def test_examples_show_previous_size_and_differential():
+    """實測 qwen3:8b：沒有範例示範 prev 與 R/O 時，會自己寫 increased，並漏掉 R/O 的診斷。"""
+    ex = next(e for e in EXAMPLES if any("R/O" in i["text"] for f in e["input"]["findings"] for i in f["items"]))
+    findings = " ".join(s["text"] for f in ex["output"]["findings"] for s in f["sentences"])
+    impression = " ".join(s["text"] for s in ex["output"]["impression"])
+    for text in (findings, impression):
+        assert "previously 7 mm" in text and "ifferential diagnosis inclu" in text
+        assert "increas" not in text
+
+
 def test_examples_are_valid_json_in_prompt():
     prompt = build_prompt(build_units(parsed(LLL)), "2023/12/18")
     for line in prompt.splitlines():
@@ -687,3 +697,26 @@ def test_other_lobe_inside_content_is_warned(line, warned):
     from app.sentences import plan_sentences
     plan = plan_sentences(parsed(f"格式: E\n{line}\n"))
     assert any("其他肺葉" in w for w in plan.warnings) is warned
+
+
+# ---------- 判讀寫到別的發現上（實測 qwen3:8b） ----------
+
+def _impression_issues(*impression):
+    from app.sentences import _verify
+    units = build_units(parse_keywords("格式: A\nCMP: 2023/12/18\nRUL: nodule 7mm, prev 5mm\nLLL: mass 3.1cm, R/O malignancy\n"))
+    checked = _verify(units, {"findings": [], "impression": [{"text": t, "sources": s} for t, s in impression]}, "2023/12/18")
+    return [item.issues for _, item in checked.impression]
+
+
+def test_differential_moved_to_another_finding_is_flagged():
+    from app.sentences import HEDGE_MIXED
+    issues = _impression_issues(
+        ("Nodule in the right upper lobe measuring 7 mm, previously 5 mm. Differential diagnosis includes malignancy.", ["F1.1", "F1.2", "F2.2"]),
+        ("Mass measuring 3.1 cm in the left lower lobe.", ["F2.1"]))
+    assert HEDGE_MIXED in issues[0]
+
+
+def test_differential_on_its_own_finding_is_not_flagged():
+    assert _impression_issues(
+        ("Nodule in the right upper lobe measuring 7 mm, previously 5 mm.", ["F1.1", "F1.2"]),
+        ("Mass in the left lower lobe measuring 3.1 cm, with differential diagnosis including malignancy.", ["F2.1", "F2.2"])) == [(), ()]
