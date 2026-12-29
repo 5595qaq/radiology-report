@@ -26,6 +26,7 @@ _REQUIRED = {
     "C": {"stable_ggo": {"size_mm", "lobe_abbr", "cmp_date"}, "stable_ggo_impression": {"size_mm", "lobe_abbr", "cmp_date"}},
     "D": {"small_nodule_followup": set()},
 }
+_REQUIRED["U"] = {**_REQUIRED["C"], **_REQUIRED["A"]}   # 統一格式：C 與 A 的句型都適用
 PHRASES: dict[str, dict[str, str]] = {fmt: dict(FORMATS[fmt].phrases) for fmt in _REQUIRED}
 for _fmt, _keys in _REQUIRED.items():
     for _key, _fields in _keys.items():
@@ -39,6 +40,7 @@ PHRASE_EXAMPLES: dict[str, tuple[str, ...]] = {
     "A": ("CMP: 2023/12/18\nRUL: post-op thickening + stitches, stable",),
     "C": ("CMP: 2023/12/18\nLUL: GGO 4 mm, stable",),
     "D": ("RML: dense nodule 3.5mm\nrec: follow up 12m",),
+    "U": ("CMP: 2023/12/18\nLUL: GGO 4 mm, stable", "CMP: 2023/12/18\nRUL: post-op thickening + stitches, stable"),
 }
 
 _I = re.IGNORECASE
@@ -98,22 +100,22 @@ def _match(fmt: str, finding: LobeFinding, cmp_date: str | None) -> tuple[str, s
     if len(rest) == len(finding.items):          # 一定要有 stable
         return None
 
-    if fmt == "C":
+    if fmt == "C" or (fmt == "U" and len(rest) == 1 and _GGO.fullmatch(rest[0])):
         if len(rest) != 1 or not _GGO.fullmatch(rest[0]) or len(finding.sizes) != 1:
             return None
         size = finding.sizes[0]
         if size.unit != "mm":
             return None
         values = {"size_mm": size.value, "lobe_abbr": abbr, "cmp_date": cmp_date}
-        return title, PHRASES["C"]["stable_ggo"].format(**values), PHRASES["C"]["stable_ggo_impression"].format(**values)
+        return title, PHRASES[fmt]["stable_ggo"].format(**values), PHRASES[fmt]["stable_ggo_impression"].format(**values)
 
-    if fmt == "A":
+    if fmt in ("A", "U"):
         if finding.sizes:
             return None
         both = len(rest) == 1 and _POST_OP_BOTH.fullmatch(rest[0])
         split = (len(rest) == 2 and _POST_OP_THICK.fullmatch(rest[0]) and _POST_OP_STITCH.fullmatch(rest[1]))
         if not (both or split):
             return None
-        return (title, PHRASES["A"]["post_op_change"].format(lobe=name),
-                PHRASES["A"]["post_op_impression"].format(lobe=name, cmp_date=cmp_date))
+        return (title, PHRASES[fmt]["post_op_change"].format(lobe=name),
+                PHRASES[fmt]["post_op_impression"].format(lobe=name, cmp_date=cmp_date))
     return None

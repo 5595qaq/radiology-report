@@ -1,0 +1,104 @@
+# 統一格式：關鍵字沒有寫「格式:」時使用（取代醫師自行選擇 A–E）
+# 段落順序：心 → 肺 → 縱隔 → 骨 → 其它（醫師 2026/12/22 回覆）。
+#
+# 注意：這份的正常句是「暫定版」，不全是醫師原文，待醫師確認（docs/spec.md「待醫師確認」C 類）。
+#   來源標 [暫定] 的句子由使用者 2026/12/29 提供（胸部 CT 版，網路資料＋AI 整理）；標 [原文] 的取自醫師範例。
+#   只對掃到的部位下結論：上腹部與骨頭寫 visualized；腸道、骨盆、腦部不寫。
+#   不寫 No pulmonary embolism／filling defect：有打顯影劑也要時相合適才能說。
+#
+# 有無顯影劑由醫師選擇（欄位 contrast：without 或 with），沒選就不產生報告。
+#   by_contrast：兩種各用一段，取代 default。
+id: U
+name: 統一格式
+
+header:
+  - title: "Clinical Information"
+    default: "{clinical_info}"
+    optional: true        # 醫師自己填；沒填時印標題、內容留空
+  - title: "Technique"
+    by_contrast:
+      # 第一句 [原文] D；第二句 [暫定]
+      without: |-
+        Axial imaging of the chest was obtained without contrast.
+        Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.
+      with: "CT of the chest with IV contrast."   # [暫定]
+  - title: "Comparison"
+    default: "CT chest dated {cmp_date}"   # [原文] report_17
+    omit_if_empty: true   # 沒有 CMP 就整段不印，不代寫「沒有舊片」
+
+findings:
+  - key: heart_great_vessels
+    title: "Heart and Great Vessels"
+    group: heart
+    normal: "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm."   # [暫定]
+  - key: lungs
+    title: "Lungs"
+    group: lung
+    lobe_headings: true   # 有異常時依肺葉列出，每個肺葉前面印肺葉全名
+    normal: "No suspicious pulmonary nodule or mass. No consolidation."   # [暫定]
+  - key: airways
+    title: "Airways"
+    group: lung
+    normal: "The trachea and main bronchi are patent."   # [暫定]
+  - key: pleura
+    title: "Pleura"
+    group: lung
+    normal: "No pleural effusion, thickening or nodularity."   # [暫定]
+  - key: lymph_nodes
+    title: "Lymph Nodes"
+    group: mediastinum
+    normal: "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."   # [暫定]
+  - key: chest_wall_bones
+    title: "Chest Wall and Bones"
+    group: bone
+    normal: "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones."   # [暫定]
+  - key: upper_abdomen
+    title: "Upper Abdomen"
+    group: other
+    normal: "No focal lesion in the visualized liver or adrenal glands."   # [暫定]
+  - key: others
+    title: "Others"
+    group: other
+    normal: null
+    optional: true
+
+impression:
+  numbered: true
+  # 沒有輸入任何異常時的 Impression：依醫師選的檢查目的（欄位 purpose），沒選就留空並提醒。
+  # 全部 [暫定]。寫 in the chest：胸部 CT 沒掃到腦部、骨盆與大部分腹部，不能對全身下結論。
+  # findings：選這一項時，接在該段正常句前面的句子。
+  all_normal_by_purpose:
+    general:
+      label: "一般檢查，無癌症病史"
+      text: "No acute abnormality in the chest."
+    symptom:
+      label: "因症狀檢查"
+      text: "No CT findings in the chest to explain the patient's {symptom}."
+    suspected:
+      label: "懷疑癌症或找原發病灶"
+      text: "No CT evidence of malignancy in the chest."
+    follow_up:
+      label: "癌症追蹤（沒有開過胸部手術）"
+      text: "No CT evidence of recurrent or metastatic disease in the chest."
+    follow_up_chest_surgery:
+      label: "胸部腫瘤術後追蹤"
+      text: "No CT evidence of recurrent or metastatic disease in the chest."
+      findings:
+        lungs: "Expected postsurgical changes. No new soft tissue mass to suggest local recurrence."
+    staging:
+      label: "已知癌症，初次分期"
+      text: "No CT evidence of nodal or distant metastasis in the chest."
+      note: "初次分期的原發腫瘤要另外寫一句；單靠胸部 CT 不能下完整的 M0 結論"
+  # 有 CMP 時接在下一行
+  all_normal_compared: "No significant change since {cmp_date}."
+
+recommendation:
+  title: "Recommendation"
+  default: "Continue clinical follow-up. Another imaging study may be warranted in {months} months."   # [原文] A
+
+# 常用異常句型：與 A、C 的醫師原文逐字相同（tests/test_unified_format.py 確認）
+phrases:
+  post_op_change: "There is focal interlobular thickening over the {lobe}. Adjacent to this area, surgical stitches are visualized, consistent with previous operative intervention."
+  post_op_impression: "Focal interlobular thickening with adjacent surgical stitches in the {lobe}, consistent with post-operative changes. This appears stable when compared to the prior study from {cmp_date}."
+  stable_ggo: "A ground-glass opacity (GGO) measuring {size_mm} mm is noted in the {lobe_abbr}. There has been no change in the size or appearance of this GGO compared to the previous CT scan performed in {cmp_date}. This stability suggests a benign etiology, though continued monitoring is advised."
+  stable_ggo_impression: "Stable GGO measuring {size_mm} mm in the {lobe_abbr} with no change since the previous CT scan in {cmp_date}."

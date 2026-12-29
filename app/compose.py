@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.checks import MAX_CHARS, char_count
 from app.formats import FORMATS, MAX_ITEMS, Format, Key, Paragraph, ReportInput, ReportResult, Text, render
-from app.keywords import parse_keywords
+from app.keywords import UNIFIED, parse_keywords
 from app.lung_form import LungForm, generate as generate_form
 from app.phrases import apply_phrases
 
@@ -30,13 +30,24 @@ OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待�
 
 # 關鍵字輸入格式沒有涵蓋、要另外填的欄位（spec 待確認：這些欄位的寫法）。依畫面顯示順序。
 FIELD_LABELS = {
+    "contrast": "顯影劑（必選）",
+    "purpose": "檢查目的（沒有輸入任何異常時，用來寫 Impression）",
+    "symptom": "症狀（檢查目的選「因症狀檢查」時填，寫英文）",
     "clinical_info": "Clinical Information（選填）",
     "primary_cancer_short": "原發癌簡稱（Impression、Recommendation 用）",
     "stable_items": "Comparison 中穩定的項目",
 }
+# 由醫師點選的欄位：(值, 畫面文字)。沒有預設值：選錯會寫錯檢查方式，所以不猜
+FIELD_CHOICES = {
+    "contrast": (("without", "無顯影劑（non-contrast）"), ("with", "有顯影劑（contrast）")),
+    "purpose": tuple((k, p["label"]) for k, p in FORMATS[UNIFIED].purposes.items()),
+}
+_CANCER = re.compile(r"\b(?:cancers?|ca|\w*carcinomas?|malignan\w*|metasta\w*|meta|tumou?rs?|\w*lymphoma|\w*sarcoma|leuk[ae]*mia"
+                     r"|myeloma|melanoma|HCC|NSCLC|SCLC|SCC|RCC)\b|癌|腫瘤|惡性|轉移|白血病", re.IGNORECASE)
 _MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
 # 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {
+    "symptom": "chest pain",
     "primary_cancer_short": "colon cancer",
     "stable_items": "focal interlobular thickening and surgical stitch retention",
 }
@@ -53,6 +64,8 @@ FORMAT_EXAMPLES = {
     "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
     "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification\n"
          "other: internal fixation plate, L clavicle",
+    "U": "CMP: 2023/12/18\nLUL: GGO 4 mm, stable\nRUL: post-op thickening + stitches, stable\n"
+         "other: internal fixation plate, L clavicle\nrec: f/u 3m",
 }
 
 # 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
@@ -111,6 +124,12 @@ def _usage(fmt: Format, name: str) -> list[str]:
         places.append(fmt.recommendation)
     examples = {**FIELD_EXAMPLES, **_KEYWORD_EXAMPLES}
     out = []
+    if name == "contrast":
+        by = [h.title for h in fmt.headers if h.by_contrast]
+        return [f"會改變這一段的內容：{'、'.join(by)}"]
+    if name == "purpose":
+        return ["沒有輸入任何異常時，Impression 依這一項寫；有輸入異常時不使用"]
+    places += [(f"Impression（{p['label']}）", p["text"]) for p in fmt.purposes.values()]
     for title, text in places:
         if f"{{{name}}}" not in text:
             continue
@@ -128,6 +147,7 @@ def options() -> dict:
         "formats": [{"id": f, "name": FORMATS[f].name,
                      "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES.get(n),
                                  "multiline": n in _MULTILINE_FIELDS,
+                                 "choices": [{"value": v, "label": t} for v, t in FIELD_CHOICES.get(n, ())],
                                  "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],
@@ -148,9 +168,9 @@ def _place(fmt: Format, group: str) -> tuple[str, str | None]:
         return "free", None
     if any(s.dynamic and s.group == group for s in fmt.sections):
         return "slot", None
-    for s in fmt.sections:
-        if not s.dynamic and s.group == group:
-            return "section", s.key
+    matches = [s for s in fmt.sections if not s.dynamic and s.group == group]
+    if matches:   # 同類有多段時，選填、沒有正常句的那段（U 的 Others）優先，不蓋掉別段（Upper Abdomen）的正常句
+        return "section", next((s for s in matches if s.optional and not s.normal), matches[0]).key
     return "none", None
 
 
@@ -160,6 +180,31 @@ def _line(p: DraftParagraph) -> str:
     if p.kind == "lobe" and p.title and p.source in ("keywords", "pending"):
         return f"{p.title}: {text}"
     return text
+
+
+def _with_lobe(p: DraftParagraph) -> str:
+    text = p.text.strip()
+    return f"{p.title}:\n{text}" if p.kind == "lobe" and p.title else text
+
+
+def _all_normal_impression(fmt: Format, fields: dict[str, str], has_form: bool) -> tuple[str | None, list[str]]:
+    """沒有輸入任何異常時的 Impression（U）：依醫師選的檢查目的；資訊不足就留空並說明原因，不猜。"""
+    if has_form:
+        return None, ["附了肺癌勾選表但沒有輸入異常，Impression 不寫「沒有異常」的結論，請自行填寫"]
+    purpose = fmt.purposes.get(fields.get("purpose", ""))
+    if purpose is None:
+        return None, ["沒有選檢查目的，Impression 留空"]
+    symptom = fields.get("symptom", "").rstrip(" .。")
+    if "{symptom}" in purpose["text"] and not symptom:
+        return None, ["檢查目的是「因症狀檢查」但沒有填症狀，Impression 留空"]
+    warnings = [purpose["note"]] if "note" in purpose else []
+    if fields["purpose"] == "general" and _CANCER.search(fields.get("clinical_info", "")):
+        warnings.append("Clinical Information 提到癌症，但檢查目的選「一般檢查，無癌症病史」，請確認")
+    lines = [purpose["text"].format(symptom=symptom)]
+    if "cmp_date" in fields and fmt.all_normal_compared:
+        lines.append(fmt.all_normal_compared.format(cmp_date=fields["cmp_date"]))
+        warnings.append("有 CMP，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
+    return "\n".join(lines), warnings   # 同一條、不編號
 
 
 def compose(req: ComposeRequest) -> ReportResult:
@@ -172,7 +217,7 @@ def compose(req: ComposeRequest) -> ReportResult:
 
     fields = {k: v.strip() for k, v in req.fields.items() if v.strip()}
     if set(req.fields) - set(input_fields(fmt.id)):
-        errors.append(f"格式 {fmt.id} 沒有這個欄位")
+        errors.append(f"{fmt.label} 沒有這個欄位")
     if parsed.cmp_date and "cmp_date" in fmt.placeholders:
         fields["cmp_date"] = parsed.cmp_date
         if "stable_items" in fmt.placeholders and "stable_items" not in fields:
@@ -202,16 +247,30 @@ def compose(req: ComposeRequest) -> ReportResult:
                 paragraphs.append(Paragraph(title=OTHERS_TITLE, text="\n".join(p.text.strip() for p in items),
                                             group=group))
             elif place == "section":
-                sections[key] = "\n".join(_line(p) for p in items)
-                normal = next(s.normal for s in fmt.sections if s.key == key)
-                if normal:
-                    warnings.append(f"格式 {fmt.id} 的異常寫進「{next(s.title for s in fmt.sections if s.key == key)}」，"
+                section = next(s for s in fmt.sections if s.key == key)
+                sections[key] = "\n".join(_with_lobe(p) if section.lobe_headings else _line(p) for p in items)
+                if section.normal:
+                    warnings.append(f"{fmt.label} 的異常寫進「{section.title}」，"
                                     "未印該段的正常句，請確認其餘正常的部分")
             else:
-                errors.append(f"格式 {fmt.id} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+                errors.append(f"{fmt.label} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+
+    if fmt.purposes and fields.get("purpose", next(iter(fmt.purposes))) not in fmt.purposes:
+        errors.append("檢查目的不正確，請重新選擇")
 
     # ---------- Impression 與 Recommendation ----------
     impression = [i for i in req.impression if i.strip()]
+    if fmt.purposes and not entered:
+        warnings.append("沒有輸入任何異常，各部位都印正常句，請確認")
+        if not impression:
+            text, notes = _all_normal_impression(fmt, fields, req.lung_form is not None)
+            impression = [text] if text else []
+            warnings += notes
+        # 該檢查目的要多寫的句子（術後變化）接在該段正常句前面；附勾選表表示有腫瘤，不寫
+        extra = fmt.purposes.get(fields.get("purpose", ""), {}).get("findings", {})
+        if extra and req.lung_form is None:
+            sections.update({s.key: f"{extra[s.key]}\n{s.normal}" for s in fmt.sections if s.key in extra})
+            warnings.append("檢查目的是「胸部腫瘤術後追蹤」，已寫術後變化與沒有局部復發的句子，請確認與影像相符")
     tail = apply_phrases(parsed).impression_tail
     impression_tail = None
     if tail and impression and impression[-1].strip() == tail:
@@ -221,7 +280,7 @@ def compose(req: ComposeRequest) -> ReportResult:
     if rec:
         if fmt.recommendation is None:
             impression.append(rec)
-            warnings.append(f"格式 {fmt.id} 沒有 Recommendation 段落，rec 已放在 Impression 最後一條，請確認寫法")
+            warnings.append(f"{fmt.label} 沒有 Recommendation 段落，rec 已放在 Impression 最後一條，請確認寫法")
         elif "months" in fmt.placeholders and parsed.rec_months and _FOLLOWUP_ONLY.fullmatch(rec):
             fields["months"] = parsed.rec_months
         else:

@@ -125,9 +125,9 @@ def test_rec_months(rec, months):
 
 # ---------- 錯誤 ----------
 
-def test_missing_format_is_error():
+def test_missing_format_uses_unified_format():
     r = parse_keywords("RUL: nodule\n")
-    assert any("格式" in e for e in r.errors)
+    assert r.errors == () and r.format == "U"
 
 
 def test_invalid_format_is_error():

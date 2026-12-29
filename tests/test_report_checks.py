@@ -186,7 +186,7 @@ def test_impression_without_findings_date_is_not_flagged():
 
 @pytest.mark.parametrize("fmt", sorted(FORMATS))
 def test_generated_normal_report_has_no_issues(fmt):
-    values = {"cmp_date": "2023/12/18", "months": "6"}
+    values = {"cmp_date": "2023/12/18", "months": "6", "contrast": "without"}
     fields = {k: values.get(k, "colon cancer") for k in FORMATS[fmt].placeholders}
     if FORMATS[fmt].has_paragraphs:
         paragraphs = [{"title": "Right Upper Lobe", "text": "A 5 mm nodule in the RUL."}]
