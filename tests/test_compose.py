@@ -378,3 +378,18 @@ def test_field_examples_compose_into_report_verbatim():
     text = ok("格式: B\n", fields={n: FIELD_EXAMPLES[n] for n in input_fields("B") if n in FIELD_EXAMPLES})
     for usage in usages["primary_cancer_short"]:
         assert usage.split("：", 1)[1] in text
+
+
+def test_format_b_omitted_recommendation_warns():
+    """code review：缺原發癌簡稱時不印 Recommendations，要提醒，不可默默少一段。"""
+    def rec_warnings(**kwargs):
+        result = run(paragraphs=[lobe("Right Upper Lobe", "A nodule.")], impression=["x"], **kwargs)
+        assert result.errors == ()
+        return "Recommendations:" in result.text, [w for w in result.warnings if "未印" in w and "Recommendations" in w]
+    printed, warned = rec_warnings(keywords="格式: B\nRUL: nodule\n")
+    assert not printed and len(warned) == 1 and "原發癌簡稱" in warned[0]
+    assert rec_warnings(keywords="格式: B\nRUL: nodule\n", fields={"primary_cancer_short": "colon cancer"}) == (True, [])
+    assert rec_warnings(keywords="格式: B\nRUL: nodule\nrec: CT 3m\n", recommendation="CT 3m") == (True, [])
+    # A 沒寫 rec 是醫師的選擇，不提醒
+    assert run("格式: A\nRUL: x\n", paragraphs=[lobe("Right Upper Lobe", "x")], impression=["x"]).warnings == (
+        "Clinical Information 尚未填寫",)

@@ -227,6 +227,11 @@ def compose(req: ComposeRequest) -> ReportResult:
         else:
             recommendation = rec
             warnings.append("Recommendation 為 rec 的關鍵字原文，請確認寫法")
+    if fmt.recommendation and recommendation is None:
+        title, default = fmt.recommendation
+        missing = [FIELD_LABELS[n] for n in FIELD_LABELS if f"{{{n}}}" in default and n not in fields]
+        if missing:
+            warnings.append(f"「{'、'.join(missing)}」未填，未印 {title}")
 
     form = generate_form(req.lung_form) if req.lung_form is not None else None
     if form is not None:

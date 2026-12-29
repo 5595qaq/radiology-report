@@ -73,7 +73,10 @@ def _split(text: str) -> _Report:
     # 標題前有空白或是修訂版標題也算勾選表開始：交給 parse_form 回報無法解析，不把勾選表當成自由文字
     form_start = next((i for i, line in enumerate(lines) if line.strip().startswith(_FORM_TITLE)), None)
     free = lines[:form_start] if form_start is not None else lines
-    imp = next((i for i, line in enumerate(free) if _IMPRESSION.match(line)), len(free))
+    # 先找 Findings 之後的 Impression：Clinical Information 可能貼了含 IMP: 的舊報告
+    body = next((i for i, line in enumerate(free) if _FINDINGS.match(line)), 0)
+    imps = [i for i, line in enumerate(free) if _IMPRESSION.match(line)]
+    imp = next((i for i in imps if i > body), imps[0] if imps else len(free))
     start = next((i + 1 for i, line in enumerate(free[:imp]) if _FINDINGS.match(line)), 0)
     end = next((i for i in range(imp + 1, len(free)) if _RECOMMEND.match(free[i])), len(free))
     return _Report(lines=free, findings=list(range(imp)), findings_body=list(range(start, imp)),

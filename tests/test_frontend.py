@@ -273,3 +273,22 @@ def test_keyword_help_says_one_finding_per_other_line():
     row = row[:row.index("</tr>")]
     assert "同一行" in row and "Impression" in row
     assert row.count("<code>other:") >= 2      # 範例示範兩個發現分兩行
+
+
+def test_report_field_edit_blocks_copy_until_recomposed():
+    """code review：欄位剛改、新結果還沒回來時，不能複製舊的報告。"""
+    code = report_js()
+    handler = code[code.index('el("report-fields").addEventListener'):code.index('el("report-text").addEventListener')]
+    assert handler.index("composeOk = false") < handler.index("setTimeout(compose")
+    assert "updateCopy()" in handler
+
+
+def test_report_warns_when_fields_carried_over_to_new_draft():
+    """code review：換關鍵字重新產生時，欄位沿用上一份的內容要提醒，避免帶入上一位病人的病史。"""
+    code = report_js()
+    gen = code[code.index("async function generate()"):code.index("async function poll(")]
+    assert "markCarried(keywords)" in gen
+    compose = code[code.index("async function compose()"):code.index("function setReport(")]
+    assert "carriedWarnings(format)" in compose
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "carried.clear()" in clear and "lastKeywords = null" in clear

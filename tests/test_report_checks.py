@@ -450,3 +450,16 @@ def test_sentence_without_space_after_period():
 def test_lns_abbreviation_still_one_sentence():
     text = _report("Lymph Nodes:no mediastinum enlarged L.Ns.\r\n\r\nOthers:\r\nEnlarged right paratracheal LN, 12 mm.")
     assert [i.line for i in _conflicts(text)] == [2]
+
+
+def test_impression_line_in_clinical_information_is_not_the_impression():
+    """code review：Clinical Information 可以貼多行，其中的 IMP: 不是這份報告的 Impression。"""
+    from app.report_checks import _split
+    text = ("Clinical Information:\r\npost VATS\r\nIMP: pT2aN0M0\r\n\r\nFindings:\r\nRUL nodule 5mm\r\n\r\n"
+            "Impression:\r\nRUL nodule 5mm")
+    report = _split(text)
+    assert report.lines[report.impression[0]] == "Impression:"
+    assert report.lines[report.findings_body[0]] == "RUL nodule 5mm"
+    # 沒有 Findings 標題，或 Impression 寫在 Findings 前面時，照舊取第一個
+    assert _split("RUL nodule\r\nIMP: x").impression == [1]
+    assert _split("Impression: x\r\nFindings:\r\ny").impression[0] == 0
