@@ -315,8 +315,9 @@ _ISSUES = {
     "finding": "出現關鍵字沒有的發現或判讀",
 }
 # 語氣逐項比對（句子只和它引用的關鍵字項目比），不放在 _ISSUES 的整段比對
-HEDGE_ADDED = "加了關鍵字沒有的判讀語氣（suspected、likely、unlikely 等）"
-HEDGE_DROPPED = "關鍵字的判讀語氣（likely、suspicious、unlikely 等）沒有寫出"
+HEDGE_ADDED = "這句寫了 suspected、likely、unlikely 等推測，但關鍵字沒有這樣寫，請確認或刪除"
+HEDGE_DROPPED = "關鍵字寫了 R/O、likely、suspicious、unlikely 等推測，但這句沒有寫出來，請對照關鍵字補上"
+HEDGE_MIXED = "這句把不同發現的關鍵字寫在一起，請確認 R/O、likely 等推測沒有寫到別的發現上"
 ABBREVIATION_LEFT = "句子裡留著關鍵字的縮寫（R/O、c/r/o、s/o、f/u 等），請改成完整寫法"
 # LLM 照抄縮寫（模擬 H7：with c/r/o meta）或寫成 includes rule out …（模擬 R4）。s/p 醫師原文也常用，不算
 _LEFTOVER = re.compile(r"(?<![\w/])(?:c/r/o|r/o|s/o|d/d|f/u)(?![\w/])|\bDDx\b|\b(?:includes?|including)\s+rule\s+out\b",
@@ -514,6 +515,8 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
         issues = check_text(text, context) + tone(text, items, context.certainty)[1]
         if not uids:
             issues.append(NO_SOURCE)
+        elif len(uids) > 1 and extract(text).certainty:   # 實測：LLL 的 R/O malignancy 被寫到 RUL 的結節
+            issues.append(HEDGE_MIXED)
         covered |= uids
         # 同一段發現被拆成多條（prompt 規則 7 要求一條，模型不一定照做）：併進第一條，標示一併保留
         if len(uids) == 1:
