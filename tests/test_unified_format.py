@@ -47,8 +47,8 @@ def test_all_normal_layout():
         "Lungs:", "No suspicious pulmonary nodule or mass. No consolidation.", "",
         "Airways:", "The trachea and main bronchi are patent.", "",
         "Pleura:", "No pleural effusion, thickening or nodularity.", "",
-        "Lymph Nodes:",
-        "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.", "",
+        "Mediastinum and Lymph Nodes:",
+        "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.", "",
         "Chest Wall and Bones:",
         "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.", "",
         "Upper Abdomen:", "No focal lesion in the visualized liver or adrenal glands.", "",
@@ -122,6 +122,7 @@ def test_own_sentences_do_not_trigger_checks(keywords):
     assert [i for i in check_report(text) if i.kind == "consistency"] == []
 
 
+MEDIASTINUM = "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."
 HEART = "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm."
 BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones."
 
@@ -154,7 +155,11 @@ BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visu
     ("Multiple nodules in both lungs.", "No suspicious pulmonary nodule or mass. No consolidation."),
     ("Emphysematous changes in both lungs.", "No suspicious pulmonary nodule or mass. No consolidation."),
     ("Enlarged axillary lymph node.",
-     "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."),
+     "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."),
+    ("Anterior mediastinal mass 4 cm.", MEDIASTINUM),
+    ("Mass in the anterior mediastinum.", MEDIASTINUM),
+    ("Thymoma 3 cm.", MEDIASTINUM),
+    ("Mediastinal cyst.", MEDIASTINUM),
 ])
 def test_other_contradicting_normal_sentence_is_flagged(other, line):
     """other: 的異常放在 Others，該部位的正常句仍會印：要提醒醫師刪改那一句。"""
@@ -166,7 +171,7 @@ def test_other_contradicting_normal_sentence_is_flagged(other, line):
 
 @pytest.mark.parametrize("other", ["Thyroid nodule 8 mm.", "Internal fixation plate in the left clavicle.",
                                    "Small juxtapleural fat.", "Coronary artery calcification.",
-                                   "Abdominal aortic aneurysm.", "Fatty liver.", "Soft tissue nodule in contact with pleura."])
+                                   "Abdominal aortic aneurysm.", "Fatty liver.", "Mediastinal shift to the left.", "Soft tissue nodule in contact with pleura."])
 def test_unrelated_other_is_not_flagged(other):
     text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
                                   paragraphs=[{"kind": "other", "title": None, "text": other}])).text

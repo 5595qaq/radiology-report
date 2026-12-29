@@ -275,6 +275,10 @@ _ORGANS = [
     ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
                       r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
      re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$", _I)),   # 單獨一行：格式 D 的 Vessels
+    ("縱隔腫塊", re.compile(r"\bmediastinal\s+(?:[\w-]+\s+){0,2}(?:mass(?:es)?|tumou?rs?|lesions?|cysts?)\b"
+                          r"|\b(?:mass(?:es)?|tumou?rs?|lesions?|cysts?)\s+(?:in|of|within|from)\s+(?:the\s+)?(?:[\w-]+\s+)?mediastinum\b"
+                          r"|\bthymomas?\b|\bthymic\s+(?:mass|tumou?r|lesion|cyst|carcinoma)\w*|\bteratomas?\b", _I),
+     re.compile(r"\bmediastinal\s+mass", _I), None),
     ("主動脈瘤", re.compile(r"^(?!(?=.*\babdominal\b)(?!.*\b(?:thoracic|ascending|arch|descending|root)\b))(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
      re.compile(r"\baortic\s+aneurysm", _I), None),
     ("肝臟或腎上腺", re.compile(r"(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
