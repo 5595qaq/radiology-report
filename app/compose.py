@@ -42,7 +42,8 @@ FIELD_CHOICES = {
     "contrast": (("without", "無顯影劑（non-contrast）"), ("with", "有顯影劑（contrast）")),
     "purpose": tuple((k, p["label"]) for k, p in FORMATS[UNIFIED].purposes.items()),
 }
-_CANCER = re.compile(r"\b(?:cancer|\w*carcinoma|malignan\w*|metasta\w*|lymphoma|sarcoma)\b|癌", re.IGNORECASE)
+_CANCER = re.compile(r"\b(?:cancers?|ca|\w*carcinomas?|malignan\w*|metasta\w*|meta|tumou?rs?|\w*lymphoma|\w*sarcoma|leuk[ae]*mia"
+                     r"|myeloma|melanoma|HCC|NSCLC|SCLC|SCC|RCC)\b|癌|腫瘤|惡性|轉移|白血病", re.IGNORECASE)
 _MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
 # 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {

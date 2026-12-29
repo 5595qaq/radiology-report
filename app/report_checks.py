@@ -187,6 +187,10 @@ def _check_impression(report: _Report) -> list[Issue]:
     return issues
 
 
+# 標題只由肺葉名稱組成（RUL/RML/RLL 寫成全名有 9 個字）時不受 6 個字的限制
+_LOBE_WORDS = re.compile(r"\b(?:right|left|upper|middle|lower|lobes?|lingula|and)\b|[\s,/&.\-]", re.IGNORECASE)
+
+
 def _check_headings(report: _Report) -> list[Issue]:
     issues = []
     lobes: set[str] = set()
@@ -198,7 +202,7 @@ def _check_headings(report: _Report) -> list[Issue]:
             continue
         m = _HEADING.match(line)
         content = line
-        if m and len(m.group(1).split()) <= 6:
+        if m and (len(m.group(1).split()) <= 6 or not _LOBE_WORDS.sub("", m.group(1))):
             title, content = m.group(1), m.group(2)
             lobes = find_lobes(title)
             sides = allowed_sides(find_sides(title), lobes) if (lobes or find_sides(title)) else set()
@@ -236,6 +240,7 @@ def _check_same_lesion(report: _Report) -> list[Issue]:
 _I = re.IGNORECASE
 _LN = r"(?:lymph\s*nodes?|L\.?\s?Ns?\b)"
 _SIZE_WORD = r"[0-9.]+\s*(?:mm|cm)\b"
+_BONE = r"(?:ribs?|vertebra\w*|spine|spinal|sternum|sternal|scapul\w*|clavic\w*|bones?)"
 _ORGANS = [
     ("淋巴結",
      re.compile(rf"\blymphadenopath\w*|\b(?:enlarg\w*|prominent|bulky|necrotic)\s+(?:[\w-]+\s+){{0,3}}{_LN}"
@@ -251,21 +256,26 @@ _ORGANS = [
      re.compile(r"\bheart(?:\s+size)?\s+is\s+(?:normal|within\s+normal)|\bnormal\s+heart\s+size\b", _I)),
     ("骨頭",
      re.compile(r"\bosteoblastic\b|\bosteolytic\b|\blytic\s+lesions?|\bsclerotic\s+(?:lesions?|changes?)"
-                r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)|\brib\s+(?:destruction|erosion)\w*", _I),
+                r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)|\brib\s+(?:destruction|erosion)\w*"
+                rf"|\b{_BONE}\s+(?:body\s+|bodies\s+)?(?:meta\w*|lesions?)"
+                rf"|\b(?:meta|metasta\w*|lesions?)\s+(?:in|of|at|to|involving)\s+(?:(?!near\b|abutting\b|adjacent\b)[\w-]+\s+){{0,4}}?{_BONE}\b", _I),
      re.compile(r"\b(?:osseous|bones?|bony)\b|\bfractures?\b", _I), None),
     # 以下配合統一格式（config/formats/U.yaml）的正常句
-    ("肺部", re.compile(r"(?=.*\b(?:lungs?|pulmonary|lobes?)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
+    ("肺部", re.compile(r"(?=.*\b(?:lungs?|pulmonary|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
                       r"|infiltrat\w*|ggos?|emphysema\w*|fibrosis|cavit\w*|metasta\w*)\b", _I),
      re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I), None),
-    ("肋膜增厚或結節", re.compile(r"\bpleural\s+(?:thickening|nodul\w*|plaques?|mass(?:es)?)", _I),
+    ("肋膜增厚或結節", re.compile(r"\bpleural(?:[\s-]+based)?\s+(?:thickening|nodul\w*|plaques?|mass(?:es)?|lesions?)|\bthickened\s+pleura"
+                               r"|\bpleura\s+is\s+thickened|\b(?:thickening|nodul\w*|plaques?|mass(?:es)?)\s+(?:of|in|on|along)\s+"
+                               r"(?:(?:the|right|left|both|bilateral|parietal|visceral)\s+)*pleura\b", _I),
      re.compile(r"\bpleural\b.*\b(?:thickening|nodularity)", _I), None),
     ("氣道", re.compile(r"\bendobronchial\b|\bendotracheal\s+(?:lesion|mass|nodule)\w*"
-                      r"|\b(?:trachea\w*|bronch(?:us|i|ial))\s+(?:[\w-]+\s+){0,2}(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)", _I),
+                      r"|\b(?:trachea\w*|bronch(?:us|i|ial))\s+(?:[\w-]+\s+){0,2}(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)"
+                      r"|\b(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)\s+(?:[\w-]+\s+){0,5}?(?:trachea|bronch(?:us|i))\b", _I),
      re.compile(r"(?!)"), re.compile(r"\btrachea\b.*\bpatent\b", _I)),
     ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
                       r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
      re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$", _I)),   # 單獨一行：格式 D 的 Vessels
-    ("主動脈瘤", re.compile(r"^(?!.*\babdominal\b)(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
+    ("主動脈瘤", re.compile(r"^(?!(?=.*\babdominal\b)(?!.*\b(?:thoracic|ascending|arch|descending|root)\b))(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
      re.compile(r"\baortic\s+aneurysm", _I), None),
     ("肝臟或腎上腺", re.compile(r"(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
                             r"|metasta\w*|adenomas?|hemangiomas?)\b|\bhepatoma\b", _I),
@@ -310,6 +320,15 @@ def _check_normal_vs_abnormal(report: _Report) -> list[Issue]:
     return issues
 
 
+def _describes_nodes(report: _Report) -> bool:
+    """有描述淋巴結：只有標題（Lymph Nodes:）或被否定的句子（No enlarged … lymph nodes）不算。"""
+    for _, s in _plain_sentences(report, list(range(len(report.lines)))):
+        heading = _HEADING.match(s)
+        if not (heading and not heading.group(2).strip()) and _LYMPH.search(_NEGATION.sub(" ", s)):
+            return True
+    return False
+
+
 def _as_location(lobes: set[str]) -> set[str]:
     return {"LUL" if lobe == "Lingula" else lobe for lobe in lobes}
 
@@ -343,8 +362,8 @@ def _check_form(text: str, report: _Report) -> list[Issue]:
         issues.append(Issue("consistency", "勾選表 Location 與 Findings／Impression 的肺葉不一致", line, 5))
 
     # 6 N 分期要有淋巴結描述
-    if form.n & {"N1", "N2", "N2a", "N2b", "N3"} and not _LYMPH.search(free):
-        issues.append(Issue("consistency", "勾選了 N 分期，但報告沒有淋巴結描述", line, 6))
+    if form.n & {"N1", "N2", "N2a", "N2b", "N3"} and not _describes_nodes(report):
+        issues.append(Issue("consistency", "勾選了 N 分期，但報告沒有淋巴結描述（或只寫沒有腫大）", line, 6))
 
     # 7 M1c、N2 要細分
     if "M1c" in form.m and not form.m & {"M1c1", "M1c2"}:

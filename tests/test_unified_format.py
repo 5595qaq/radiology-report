@@ -135,6 +135,17 @@ BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visu
     ("Left adrenal nodule 15 mm.", "No focal lesion in the visualized liver or adrenal glands."),
     ("Metastases in the liver.", "No focal lesion in the visualized liver or adrenal glands."),
     ("Sclerotic lesion in the T5 vertebral body.", BONES),
+    ("Rib metastasis.", BONES),
+    ("Metastases in the thoracic spine.", BONES),
+    ("Aneurysm of thoracic and abdominal aorta.", HEART),
+    ("Narrowing of the left main bronchus.", "The trachea and main bronchi are patent."),
+    ("Mass obstructing the right main bronchus.", "The trachea and main bronchi are patent."),
+    ("Thickened pleura on the right.", "No pleural effusion, thickening or nodularity."),
+    ("Pleural-based mass 3 cm.", "No pleural effusion, thickening or nodularity."),
+    ("Thickening of the left pleura.", "No pleural effusion, thickening or nodularity."),
+    ("Nodule in RLL.", "No suspicious pulmonary nodule or mass. No consolidation."),
+    ("GGO in the RUL.", "No suspicious pulmonary nodule or mass. No consolidation."),
+    ("Nodule in the lingula.", "No suspicious pulmonary nodule or mass. No consolidation."),
     ("Right pleural thickening.", "No pleural effusion, thickening or nodularity."),
     ("Left pleural effusion.", "No pleural effusion, thickening or nodularity."),
     ("Endobronchial lesion in the left main bronchus.", "The trachea and main bronchi are patent."),
@@ -155,7 +166,7 @@ def test_other_contradicting_normal_sentence_is_flagged(other, line):
 
 @pytest.mark.parametrize("other", ["Thyroid nodule 8 mm.", "Internal fixation plate in the left clavicle.",
                                    "Small juxtapleural fat.", "Coronary artery calcification.",
-                                   "Abdominal aortic aneurysm.", "Fatty liver."])
+                                   "Abdominal aortic aneurysm.", "Fatty liver.", "Soft tissue nodule in contact with pleura."])
 def test_unrelated_other_is_not_flagged(other):
     text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
                                   paragraphs=[{"kind": "other", "title": None, "text": other}])).text
@@ -273,6 +284,36 @@ def test_purpose_findings_need_known_section(tmp_path):
                     "    p: {label: p, text: t, findings: {lungs: x}}\n", encoding="utf-8")
     with pytest.raises(ValueError):
         _load(path)
+
+
+@pytest.mark.parametrize("history", ["Lung ca s/p op", "HCC", "NSCLC", "breast tumor", "multiple meta", "cancers",
+                                     "leukemia", "肺腫瘤"])
+def test_cancer_history_abbreviations_are_flagged(history):
+    assert any("癌症" in w for w in draft("", fields={"purpose": "general", "clinical_info": history}).warnings)
+
+
+@pytest.mark.parametrize("history", ["cough", "chest pain", "health check", "cardiac murmur"])
+def test_non_cancer_history_is_not_flagged(history):
+    assert not any("癌症" in w for w in draft("", fields={"purpose": "general", "clinical_info": history}).warnings)
+
+
+@pytest.mark.parametrize("nodes, flagged", [(None, True), ("Enlarged right hilar lymph node 15 mm.", False)])
+def test_n_stage_needs_abnormal_lymph_node_description(nodes, flagged):
+    """統一格式一定印「No enlarged … lymph nodes」：勾 N1 時，這句不算有描述淋巴結。"""
+    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
+            "size_cm": "2.5", "t": ["T1c"], "n": ["N1"], "m": ["M0"]}
+    paragraphs = [{"kind": "lobe", "title": "Right Lower Lobe", "text": "A mass measuring 25 mm in the RLL."}]
+    if nodes:
+        paragraphs.append({"kind": "other", "title": None, "text": nodes})
+    text = compose(ComposeRequest(keywords="RLL: mass 25mm\n", fields={"contrast": "with"}, paragraphs=paragraphs,
+                                  impression=["A mass measuring 25 mm in the RLL."], lung_form=form)).text
+    assert any(i.item == 6 for i in check_report(text)) == flagged
+
+
+def test_heading_of_three_lobes_is_not_flagged():
+    text = draft("LUL: nodule 5mm\nRUL/RML/RLL: multiple nodules\n").text
+    assert "Right Upper Lobe, Right Middle Lobe, Right Lower Lobe:" in text
+    assert [i for i in check_report(text) if i.item == 3] == []
 
 
 def test_invalid_purpose_is_error():

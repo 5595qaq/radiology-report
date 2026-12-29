@@ -23,6 +23,7 @@
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
   let lastKeywords = null;    // 上一份草稿的關鍵字
   const freshFields = new Set();   // 關鍵字改過之後才填的欄位（屬於下一份草稿）
+  let copied = false;         // 目前這份已複製：之後填的欄位算下一份
   const carried = new Set();       // 沿用上一份草稿內容、醫師還沒改過的欄位
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
@@ -177,12 +178,14 @@
     return out;
   }
 
-  // 換了關鍵字重新產生時，標出沿用上一份內容的欄位（可能是上一位病人的病史）
+  // 換下一份時，標出沿用上一份內容的欄位（可能是上一位病人的病史）。
+  // 全部正常的報告關鍵字都是空的，看不出換了病人，所以空的或已複製過也算換下一份
   function markCarried(keywords) {
-    if (lastKeywords !== null && keywords !== lastKeywords) {
+    if (lastKeywords !== null && (keywords !== lastKeywords || !keywords.trim() || copied)) {
       for (const name of Object.keys(fieldValues)) if (!freshFields.has(name)) carried.add(name);
     }
     freshFields.clear();
+    copied = false;
     lastKeywords = keywords;
   }
 
@@ -448,6 +451,8 @@
       message = "草稿尚未完成，請稍候再按";
     } else {
       message = (await copyText(reportText())) ? "已複製" : "複製失敗，請手動選取報告文字複製";
+      copied = true;                     // 之後填的欄位算下一份
+      freshFields.clear();
     }
     el("report-copy-status").textContent = message;
     clearTimeout(statusTimer);
@@ -477,6 +482,7 @@
     for (const name of Object.keys(fieldValues)) delete fieldValues[name];
     freshFields.clear();
     carried.clear();
+    copied = false;
     lastKeywords = null;
     el("report-fields").replaceChildren();
     showList("keyword-errors", []);
@@ -503,7 +509,7 @@
       const name = event.target.name;
       fieldValues[name] = event.target.value;
       carried.delete(name);
-      if (el("keywords").value === lastKeywords) freshFields.delete(name);
+      if (el("keywords").value === lastKeywords && !copied) freshFields.delete(name);
       else freshFields.add(name);
       composeOk = false;                 // 新結果回來前不能複製舊的內容
       updateCopy();

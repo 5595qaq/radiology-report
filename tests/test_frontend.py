@@ -292,3 +292,6 @@ def test_report_warns_when_fields_carried_over_to_new_draft():
     assert "carriedWarnings(format)" in compose
     clear = code[code.index("function clearAll()"):code.index("async function init()")]
     assert "carried.clear()" in clear and "lastKeywords = null" in clear
+    # 全部正常時關鍵字都是空的，兩位病人的關鍵字相同也要提醒；複製過也算換下一份
+    mark = code[code.index("function markCarried("):code.index("function carriedWarnings(")]
+    assert "copied" in mark and "!keywords.trim()" in mark
