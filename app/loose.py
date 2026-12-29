@@ -133,7 +133,7 @@ _SECTION_NAMES = {NODES: "縱隔與淋巴結", BONES: "骨頭與胸壁", HEART: 
 _NEXT_FINDING = (r"(?<=[A-Za-z0-9)])\s+(?=(?:No|S/P|Status post|Bilateral|Both|Right|Left|Rt|Lt|Stable|New|Multiple|Mild"
                            r"|Subcentimeter|Small|Calcified|Enlarged|RUL|RML|RLL|LUL|LLL|GG[ON]s?|Consolidation|Emphysema|Bronchiectasis"
                            r"|Thyroid|Hepatic|Liver|Renal|Adrenal|Gallstones?|Splenic|Coronary|Aortic|Cardiomegaly|Pericardial|Pleural"
-                           r"|Pneumothorax|Mediastinal|Hilar|Axillary|Rib|Vertebral|Compression\s+fracture|Fracture|Atherosclero\w*)\b(?!/))")
+                           r"|Pneumothorax|Mediastinal|Hilar|Axillary|Rib|Vertebral|Compression\s+fracture|Fracture|Atherosclero\w*|Heart|Cardiac|Trachea|Lungs\s+(?:are\s+)?clear)\b(?!/))")
 # 可能是下一個發現開始的地方（留下分隔的文字，不拆時原樣接回去）
 _BOUNDARY = re.compile(r"(\s*,?\s+(?:but|however)\s+|\s*,?\s+and\s+|\s*,\s*|\s*&\s*|" + _NEXT_FINDING + ")", _I)
 _UNSURE = ",\u00a0"                 # 原文只有空白、看不出否定到哪裡為止：一定要問（印出時 tidy 會變成一般空白）
@@ -276,6 +276,8 @@ def _needs_more(text: str, following: str) -> bool:
         return False
     if _NOT_AN_END.search(text):
         return True
+    if not _NEGATIVE.match(text) and _negative(text):    # Heart size normal｜RUL nodule
+        return False
     if _has_finding(text):                      # GGO｜right lung：後面只是部位
         return not _located(text) and not _has_finding(following)
     return not (_lobes(text) and _complete(following))    # nodule｜right upper lobe｜left rib fracture
@@ -285,7 +287,9 @@ def _separate(left: str, sep: str, right: str) -> bool:
     """right 是不是另一個發現。sep 是中間的字：空字串（只有空白）、「,」「&」、and、but。"""
     if _NOT_AN_END.search(left):
         return False
-    if sep and not _NEGATIVE.match(right) and _located(left) and _negative(right):    # …, heart size normal
+    if not _NEGATIVE.match(right) and _located(left) and (sep or _has_finding(left) or _negative(left)) and _negative(right):    # …, heart size normal
+        return True
+    if not _NEGATIVE.match(left) and _negative(left) and _complete(right):    # Heart size normal, no rib fracture
         return True
     if not _has_finding(left) or not _has_finding(right):
         return False
@@ -350,7 +354,7 @@ def _negative(text: str) -> Negative | None:
     if _NORMAL.search(text) and not re.search(r"[0-9]", text):
         sections = _sections(text) or ([LUNGS] if re.search(r"\blungs?\b", text, _I) else [])
         rest = re.sub(r"\blungs?\b", " ", text, flags=_I)
-        if sections and not _LUNG.search(rest) and not re.search(r"\b(?:effusion|calcif\w*|thicken\w*|enlarg\w*|fractur\w*)", rest, _I):
+        if sections and not _has_finding(rest) and not _SURGERY.search(rest) and not _LUNG.search(rest) and not re.search(r"\b(?:effusion|calcif\w*|thicken\w*|enlarg\w*|fractur\w*)", rest, _I):
             return Negative(tuple(sections[:1]), tidy(text), True)
     return None
 

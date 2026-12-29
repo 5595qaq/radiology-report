@@ -76,6 +76,8 @@ def places(text):
     ("no cardiomegaly or pericardial effusion, no mediastinal or hilar lymphadenopathy, T8 compression fracture",
      ["chest_wall_bones"], ["No cardiomegaly or pericardial effusion.", "No mediastinal or hilar lymphadenopathy."]),
     ("No focal consolidation, mass or effusion. Degenerative change of spine", ["chest_wall_bones"], ["No focal consolidation, mass or effusion."]),
+    ("RML nodule 3mm, heart size normal, no rib fracture", ["RML"], ["Heart size normal.", "No rib fracture."]),
+    ("Heart size normal No rib fracture. Trachea patent, RUL nodule 5 mm", ["RUL"], ["Heart size normal.", "No rib fracture.", "Trachea patent."]),
     ("bone: metastasis", ["chest_wall_bones"], []),
     ("RUL nodule 5 mm。No pleural effusion", ["RUL"], ["No pleural effusion."]),
     ("nodule right upper lobe left rib fracture", ["RUL", "chest_wall_bones"], []),
@@ -149,7 +151,8 @@ FINDINGS = [("RUL nodule 5 mm", "L", ("RUL",),"nodule 5"),
     ("No pneumothorax", "N", "pleura", "pneumothorax"),
     ("No mediastinal mass", "N", "lymph_nodes", "mediastinal mass"),
     ("No enlarged lymph nodes", "N", "lymph_nodes", "enlarged"),
-    ("No rib fracture", "N", "chest_wall_bones", "rib fracture")]
+    ("No rib fracture", "N", "chest_wall_bones", "rib fracture"),
+    ("Heart size normal", "N", "heart_great_vessels", "heart size normal"), ("Trachea patent", "N", "airways", "trachea patent")]
 SEPARATORS = ["\n", ". ", ", ", "; ", " ", "，", " and ", "\n- ", "。"]
 NON_CONTRAST = ["", "non-contrast ", "Non-contrast CT chest: ", "non-contrast\n", "non-contrast, "]
 COMPARISONS = ["", "Comparison: 2024/01/05 ", "cmp 2024.1.5, ", "compared with 2024-01-05 "]
