@@ -39,6 +39,12 @@
   let checkTimer = null;
   let fieldTimer = null;
   let statusTimer = null;
+  // 自動勾選（F9）：醫師動過的欄位不自動更改；複製後換下一份時全部重新開始
+  const FORM_GROUPS = { "imaging-date": "imaging_date", "size-cm": "size", "location-other": "location",
+                        protocol: "protocol", "other-findings": "other_findings" };
+  const manualGroups = new Set();
+  let prefillSeq = 0;
+  let prefilling = false;     // 自動勾選的結果回來前不能複製
 
   // ---------- 共用 ----------
 
@@ -380,6 +386,9 @@
     if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
     const seq = ++draftSeq;
     if (!answered && isNextReport(keywords)) forgetAnswers();
+    ++prefillSeq;
+    prefilling = false;
+    showNotes([]);
     clearTimeout(pollTimer);
     const replaces = draft && draft.id && !finished() ? draft.id : null;   // 舊的還沒完成就取消，不佔用共用的佇列
     draft = null;
@@ -404,7 +413,7 @@
     renderQuestions();
     setStatus(statusText(data));
     renderDraft();
-    compose();
+    prefillAndCompose();
     if (!finished()) pollTimer = setTimeout(() => poll(seq), POLL_MS);
   }
 
@@ -432,6 +441,57 @@
       return;
     }
     pollTimer = setTimeout(() => poll(seq), POLL_MS);
+  }
+
+  // ---------- 自動勾選肺癌勾選表 ----------
+
+  // 依輸入的發現更新「肺癌勾選表」分頁的勾選（規則在後端 app/prefill.py），再組合報告
+  async function prefillAndCompose() {
+    const seq = ++prefillSeq;
+    prefilling = false;
+    showNotes([]);
+    if (!draft || !el("attach-lung-form").checked || mode === "revise") {
+      compose();
+      return;
+    }
+    prefilling = true;
+    updateCopy();
+    const data = await request("/api/lung-form/prefill", { text: draft.keywords, answers });
+    if (seq !== prefillSeq) return;
+    prefilling = false;
+    if (mode === "revise" || !el("attach-lung-form").checked) return;   // 切換時已另外重新組合
+    // 沒有結果時也要清掉沒動過的欄位，避免留下上一份的勾選
+    const current = readForm();
+    const next = { ...(data.form || {}) };
+    for (const group of [...manualGroups]) {
+      next[group] = current[group];
+      if (group === "size") next.size_cm = current.size_cm;
+      if (group === "location") next.location_other = current.location_other;
+    }
+    fillForm(next);
+    schedule();                        // app.js：更新勾選表分頁的預覽
+    const notes = (data.notes || []).filter((n) => !manualGroups.has(n.field));
+    showNotes([
+      ...(data.errors || []).map((text) => ({ text, filled: false })),
+      ...(manualGroups.size ? [{ text: "手動改過的勾選照舊保留，沒有自動更改；請確認是同一位病人", filled: false }] : []),
+      ...notes,
+    ]);
+    compose();
+  }
+
+  function showNotes(notes) {
+    el("prefill-notes").replaceChildren(...notes.map((n) => {
+      const li = document.createElement("li");
+      li.className = n.filled ? "filled" : "blank";
+      li.textContent = n.filled ? `已勾選 ${n.text}` : n.text;
+      return li;
+    }));
+  }
+
+  function onFormEdit(event) {
+    if (mode === "revise") return;       // 修訂分期的勾選來自貼上的原勾選表，不算這份報告的
+    const group = FORM_GROUPS[event.target.id] || event.target.name;
+    if (group) manualGroups.add(group);
   }
 
   // ---------- 組合報告 ----------
@@ -562,7 +622,7 @@
   function updateCopy() {
     // LLM 還沒完成、關鍵字改過但還沒重新產生時不能複製，避免貼上未完成或舊的草稿
     // 有還沒套用的新結果（醫師改過報告後勾選表改了、LLM 才完成）時不能複製，避免貼上舊的內容
-    const ready = finished() && composeOk && pendingText === null && !keywordsChanged()
+    const ready = finished() && composeOk && !prefilling && pendingText === null && !keywordsChanged()
       && el("report-text").value.trim() !== "";
     el("report-copy").disabled = !ready;
     el("report-text").classList.toggle("stale", keywordsChanged());
@@ -575,6 +635,7 @@
     } else {
       message = (await copyText(reportText())) ? "已複製" : "複製失敗，請手動選取報告文字複製";
       copied = true;                     // 之後填的欄位算下一份
+      manualGroups.clear();
       freshFields.clear();
     }
     el("report-copy-status").textContent = message;
@@ -601,6 +662,10 @@
     // 勾選表分頁的勾選也清掉，避免把上一位病人的勾選表附到下一份報告
     el("attach-lung-form").checked = false;
     fillForm({});
+    manualGroups.clear();
+    ++prefillSeq;
+    prefilling = false;
+    showNotes([]);
     schedule();                        // app.js：更新勾選表分頁的預覽
     for (const name of Object.keys(fieldValues)) delete fieldValues[name];
     forgetAnswers();
@@ -666,13 +731,21 @@
     el("attach-lung-form").addEventListener("change", () => {
       composeOk = false;
       updateCopy();
-      compose();
+      prefillAndCompose();
     });
+    // 先記下醫師動過哪些欄位，再重新組合
+    el("form").addEventListener("input", onFormEdit);
+    el("form").addEventListener("change", onFormEdit);
     el("form").addEventListener("input", recomposeForm);
     el("form").addEventListener("change", recomposeForm);
-    el("mode-new").addEventListener("click", recomposeForm);
+    el("mode-new").addEventListener("click", () => {
+      composeOk = false;
+      updateCopy();
+      prefillAndCompose();
+    });
+    el("load-original").addEventListener("click", () => manualGroups.clear());   // 勾選換成原勾選表的內容
     el("mode-revise").addEventListener("click", recomposeForm);
-    el("clear").addEventListener("click", recomposeForm);
+    el("clear").addEventListener("click", () => { manualGroups.clear(); showNotes([]); recomposeForm(); });
     el("goto-lung").addEventListener("click", () => showApp("lung"));
     el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);

@@ -315,3 +315,28 @@ def test_report_warns_when_fields_carried_over_to_new_draft():
     assert "isNextReport(keywords)" in mark
     rule = code[code.index("function isNextReport("):code.index("function markCarried(")]
     assert "copied" in rule and "!keywords.trim()" in rule
+
+
+# ---------- 自動勾選肺癌勾選表（F9） ----------
+
+def test_prefill_only_when_attached_and_not_revising():
+    code = report_js()
+    body = code[code.index("async function prefillAndCompose()"):code.index("function showNotes(")]
+    assert '!el("attach-lung-form").checked || mode === "revise"' in body
+    assert '"/api/lung-form/prefill"' in body
+
+
+def test_prefill_keeps_manual_ticks_and_blocks_copy_while_loading():
+    """醫師改過的欄位不自動更改；新的勾選回來前不能複製。"""
+    code = report_js()
+    body = code[code.index("async function prefillAndCompose()"):code.index("function showNotes(")]
+    assert "next[group] = current[group]" in body
+    assert "seq !== prefillSeq" in body
+    assert "!prefilling" in code[code.index("function updateCopy()"):code.index("async function onCopy()")]
+
+
+def test_manual_ticks_forgotten_for_next_patient():
+    """複製後或全部清除後，手動勾選不沿用到下一位病人。"""
+    code = report_js()
+    assert "manualGroups.clear()" in code[code.index("async function onCopy()"):code.index("function showApp(")]
+    assert "manualGroups.clear()" in code[code.index("function clearAll()"):code.index("async function init()")]

@@ -1,0 +1,379 @@
+"""F9 由醫師輸入的發現預先勾選肺癌勾選表。只用規則，不交給 LLM；要不要附勾選表由醫師決定。
+
+只看醫師寫的內容，不看報告自動印的正常句，也不看 LLM 寫的句子：沒寫淋巴結不等於 N0，沒寫轉移不等於 M0。
+看不出來（跨兩葉、R/O、沒寫幾個轉移…）就留空並說明原因；留空時 generate() 不產生勾選表，
+所以不會印出猜的分期。說明只用固定文字，不回填輸入內容（spec「Log」）。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+
+from app.anatomy import find_lobes, find_sides, side_of
+from app.keywords import Size
+from app.loose import LUNGS, Interpretation, interpret
+from app.lung_form import t_by_size
+
+_I = re.IGNORECASE
+_LESION = re.compile(r"\b(?:micro)?nodul\w*|\bmass(?:es)?\b|\btumou?rs?\b|\blesions?\b|\bGG[ON]s?\b|\bground[- ]glass\b", _I)
+_CANCER = re.compile(r"\bcancers?\b|\w*carcinoma\b|\bmalignan\w*|\bprimary\b|\bbronchogenic\b", _I)
+_PLURAL = re.compile(r"\bmultiple\b|\bseveral\b|\bnumerous\b|\bnodules\b|\bmasses\b|\blesions\b|\btumou?rs\b|\bGG[ON]s\b", _I)
+_BENIGN = re.compile(r"(?<!non[- ])\bcalcifi\w*|\bgranuloma\w*|\bbenign\b|\binflammat\w*|\bhamartoma\w*", _I)
+_SUBSOLID = re.compile(r"\bGG[ON]s?\b|\bground[- ]glass\b|\b(?:part(?:ial(?:ly)?)?|semi|sub|non)[- ]?solid\b", _I)
+_META = re.compile(r"\bmeta\b|\bmetasta\w*|\bmets\b|\bseeding\b|\bcarcinomatosis\b", _I)
+_NEGATED = re.compile(r"\b(?:no|without|negative\s+for)\b[^,;.]*", _I)
+# 出現在同一個發現就不當成確定的轉移：鑑別診斷、不確定、治療過或病史
+_UNSURE = re.compile(r"(?<![\w/])(?:c/r/o|r/o|d/d|s/p)(?![\w/])|\brule\s+out\b|\bddx\b|\bdifferential\b|\bor\b|\bversus\b|\bvs\b|\?"
+                     r"|\bindeterminate\b|\bpossib\w*|\bexclu\w*|\bequivocal\b|\bunlikely\b|\bnot\b|\bpost\b|\btreated\b"
+                     r"|\bhistory\b|\bresolved\b|\bresect\w*", _I)
+# 可能讓 T 高於依大小判定的描述
+_INVASION = re.compile(r"\binva[ds]\w*|\babut\w*|\bencas\w*|\bextend\w*|\bextension\b|\bdestruct\w*|\berosion\b|\batelecta\w*"
+                       r"|\bcollaps\w*|\bobstruct\w*|\bpneumonitis\b|\bmain\s+bronch\w*|\bendobronchial\b|\bcarina\b"
+                       r"|\bpleural\s+(?:retract\w*|tag\w*|indentation)|\bchest\s+wall\b|\binvolv\w*\s+(?:the\s+)?(?!right|left|RUL|RML|RLL|LUL|LLL)", _I)
+# 大小不能直接用：範圍、大於小於、距離或以前的大小
+_SIZE_UNCLEAR = re.compile(r"[0-9]\s*(?:-|~|to)\s*[0-9.]+\s*(?:mm|cm)|[<>≤≥]|\b(?:from|was|previous\w*|prior|less|more|over|up\s+to)\b", _I)
+
+_NODE = re.compile(r"\blymph\s*nodes?\b|\blymphadenopath\w*|\badenopath\w*|\bL\.?\s?Ns?\b|\bLAPs?\b|\bnodal\b", _I)
+_N1_SITE = re.compile(r"\bhil(?:ar|um)\b|\binterlobar\b|\bperibronchial\b|\bintrapulmonary\b", _I)
+_SUBCARINAL = re.compile(r"\bsubcarinal\b", _I)
+_N2_SITE = re.compile(r"\bmediastin\w*|\bparatracheal\b|\bprevascular\b|\bpara-?aortic\b|\bAP\s+window\b", _I)
+_N3_SITE = re.compile(r"\bsupraclavicular\b|\bscalene\b", _I)
+_FAR_NODE = re.compile(r"\baxilla\w*|\bcervical\b|\bneck\b|\babdom\w*|\bretroperiton\w*|\binguinal\b|\bcardiophrenic\b", _I)
+_PLEURA = re.compile(r"\bpleura\w*|\bpericardi\w*", _I)
+_MALIGNANT_EFFUSION = re.compile(r"\bmalignant\s+(?:\w+\s+){0,3}effusions?\b", _I)
+_EFFUSION = re.compile(r"\beffusions?\b", _I)
+_ORGANS = {   # 胸外器官系統
+    "bone": re.compile(r"\bvertebr\w*|\bspin(?:e|al)\b|\bribs?\b|\bstern(?:um|al)\b|\bclavic\w*|\bscapul\w*|\bbon(?:e|es|y)\b"
+                       r"|\bosseous\b|\b[CTL][0-9]{1,2}\b|\bhumer\w*|\bfemur\b|\bpelvic\s+bone\b|\bili(?:um|ac)\b", _I),
+    "liver": re.compile(r"\bliver\b|\bhepatic\b", _I),
+    "adrenal": re.compile(r"\badrenals?\b", _I),
+    "brain": re.compile(r"\bbrain\b|\bcerebr\w*|\bintracranial\b", _I),
+    "kidney": re.compile(r"\bkidneys?\b|\brenal\b", _I),
+    "spleen": re.compile(r"\bspleen\b|\bsplenic\b", _I),
+    "pancreas": re.compile(r"\bpancrea\w*", _I),
+    "soft": re.compile(r"\bsubcutaneous\b|\bsoft\s+tissue\b|\bmuscle\b|\bskin\b", _I),
+    "thyroid": re.compile(r"\bthyroid\b", _I),
+    "peritoneum": re.compile(r"\bperitone\w*", _I),
+}
+_MANY = re.compile(r"\bmultiple\b|\bseveral\b|\bnumerous\b|\bdiffuse\b|\bmetastases\b|\bmets\b|\bbilateral\b|\bboth\b", _I)
+_ONE = re.compile(r"\bsingle\b|\bsolitary\b", _I)
+_OTHER_DISEASE = re.compile(r"\bcysts?\b|\bh(?:a)?emangioma\w*|\bstones?\b|\bfatty\b|\bfractur\w*|\bdegenerat\w*", _I)
+
+_FILL = r"(?:(?:evidence\s+of|definite|significant|obvious|gross|suspicious|abnormal|enlarged|visible|other)\s+)*"
+_SITES = r"(?P<sites>(?:(?:mediastinal|hilar|axillary|supraclavicular|bilateral|pulmonary|regional|or|and)[\s,/]+)*)"
+_SEEN = r"(?:\s+(?:is\s+|are\s+)?(?:seen|noted|found|identified))?\s*\.?"
+_NO = r"\s*(?:there\s+(?:is|are)\s+)?(?:no|without)\s+"
+_N0 = re.compile(rf"{_NO}{_FILL}{_SITES}{_FILL}(?:lymphadenopath\w*|adenopath\w*|LAPs?|(?:lymph\s*nodes?|L\.?Ns?)(?:\s+(?:metastas[ie]s|enlargement))?){_SEEN}", _I)
+_PLAIN_NODE = re.compile(rf"{_NO}(?:evidence\s+of\s+)?(?:lymph\s*nodes?|L\.?Ns?){_SEEN}", _I)
+_M0 = re.compile(rf"{_NO}{_FILL}(?:distant\s+)?metasta(?:sis|ses|tic\s+(?:lesions?|disease)){_SEEN}", _I)
+
+_N0_M0 = re.compile(r"(.*?)\s*,?\s+(?:or|and|nor)\s+(?:no\s+)?((?:distant\s+)?metasta.*)", _I)
+
+LABELS = {"RUL": "Right upper lobe", "RML": "Right middle lobe", "RLL": "Right lower lobe",
+          "LUL": "Left upper lobe", "LLL": "Left lower lobe"}
+
+
+@dataclass(frozen=True)
+class Note:
+    field: str          # modality、location、size、t、n、m
+    filled: bool        # True：已自動勾選；False：沒有勾，或還要醫師確認
+    text: str
+
+
+@dataclass(frozen=True)
+class Prefill:
+    form: dict          # LungForm 的欄位（不含檢查日期與可填文字的欄位）
+    notes: tuple[Note, ...] = ()
+    errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """一個發現（同一肺葉的幾行是一個）。"""
+    text: str
+    lobes: frozenset[str]
+    lung: bool
+    items: tuple[str, ...]
+    sizes: tuple[Size, ...] = ()
+
+    @property
+    def sides(self) -> set[str]:
+        sides = {side_of(lobe) for lobe in self.lobes} or find_sides(self.text, letters=True)
+        return {"right", "left"} if "bilateral" in sides else sides
+
+
+def _affirmed(text: str) -> str:
+    return _NEGATED.sub(" ", text)
+
+
+def _units(interp: Interpretation) -> list[_Unit]:
+    parsed = interp.parsed
+    out = [_Unit(", ".join(f.items), frozenset(_location(f.lobes)), True, f.items, f.sizes) for f in parsed.findings]
+    places = parsed.places or (None,) * len(parsed.other)
+    for text, place in zip(parsed.other, places):
+        lobes = _location(find_lobes(text))
+        lung = bool(lobes) or bool(place and place.section == LUNGS) or bool(re.search(r"\blungs?\b|\bpulmonary\b", text, _I))
+        out.append(_Unit(text, frozenset(lobes), lung, (text,)))
+    return out
+
+
+def _location(lobes) -> set[str]:
+    return {"LUL" if lobe == "Lingula" else lobe for lobe in lobes}   # 勾選表沒有 lingula，屬左上葉
+
+
+# ---------- 轉移 ----------
+
+@dataclass
+class _Spread:
+    """整份輸入中確定的轉移，以及看不出來的地方。"""
+    organs: dict[str, list[str]]                 # 胸外器官 → 描述的文字
+    nodes: list[str]
+    lungs: list[_Unit]
+    pleura: bool = False
+    unsure_n: bool = False
+    unsure_m: bool = False
+
+
+def _spread(units: list[_Unit]) -> _Spread:
+    found = _Spread({}, [], [])
+    for u in units:
+        text = _affirmed(u.text)
+        if _MALIGNANT_EFFUSION.search(text) and not _UNSURE.search(u.text):
+            found.pleura = True
+        clauses = re.split(r"[,;]", text)
+        for i, clause in enumerate(clauses):
+            if not _META.search(clause):
+                continue
+            # 「T-L spine osteolytic change, likely meta」：部位寫在前一個子句
+            scope = clause if _targets(clause) else ", ".join(clauses[:i + 1])
+            targets = _targets(scope)
+            if targets == _targets(text):        # 整項只說這個部位：數量可能寫在後面（metastasis, single）
+                scope = text
+            node, organs = "node" in targets, targets & _ORGANS.keys()
+            unsure = bool(_UNSURE.search(u.text))
+            if unsure or (organs and _OTHER_DISEASE.search(scope)) or (node and _FAR_NODE.search(scope)):
+                found.unsure_n |= node
+                found.unsure_m |= not node or bool(organs) or bool(_FAR_NODE.search(scope))
+                continue
+            if node:
+                # 同一句還寫了別的器官時，側別可能是別的器官的
+                found.nodes.append("" if organs else scope)
+            if "pleura" in targets:
+                found.pleura = True
+            for organ in organs:
+                found.organs.setdefault(organ, []).append(scope)
+            if not targets:
+                if u.lung:
+                    found.lungs.append(u)
+                else:
+                    found.unsure_m = True
+    return found
+
+
+def _targets(text: str) -> set[str]:
+    out = {name for name, pattern in _ORGANS.items() if pattern.search(text)}
+    if _NODE.search(text):
+        out.add("node")
+    if _PLEURA.search(text):
+        out.add("pleura")
+    return out
+
+
+# ---------- 原發病灶 ----------
+
+def _is_metastasis(u: _Unit) -> bool:
+    """這個病灶本身是轉移（mass with bone metastasis 說的是骨頭，不算）。"""
+    text = _affirmed(u.text)
+    return bool(_META.search(text)) and not _targets(text) and not _UNSURE.search(u.text)
+
+
+def _lesions(units: list[_Unit]) -> list[_Unit]:
+    """肺部的局部病灶；明寫良性或鈣化的不算（R/O 的良性診斷仍算）。"""
+    return [u for u in units if u.lung and (_LESION.search(_affirmed(u.text)) or u.lobes and _CANCER.search(_affirmed(u.text)))
+            and (_UNSURE.search(u.text) or not _BENIGN.search(_affirmed(u.text)))]
+
+
+def _primary(lesions: list[_Unit]) -> _Unit | None:
+    candidates = [u for u in lesions if not _is_metastasis(u)]
+    marked = [u for u in candidates if _CANCER.search(_affirmed(u.text))]
+    chosen = marked if marked else candidates
+    if len(chosen) != 1 or not chosen[0].lobes or _treated(chosen[0]):
+        return None
+    return chosen[0]
+
+
+def _treated(u: _Unit) -> bool:
+    return bool(re.search(r"(?<!\w)s/p(?!\w)|\bstatus\s+post\b|\bresect\w*|\w+ectomy\b", u.text, _I))
+
+
+def _several(u: _Unit) -> bool:
+    return sum(bool(_LESION.search(i)) for i in u.items) > 1 or bool(_PLURAL.search(u.text))
+
+
+def _size_cm(u: _Unit) -> str | None:
+    """目前大小的最大徑（cm）。只有一個大小、而且確定是這個病灶的才用。"""
+    if len(u.sizes) != 1 or _several(u) or _targets(_affirmed(u.text)) or any(_SIZE_UNCLEAR.search(i) for i in u.items):
+        return None
+    numbers = [f"0{n}" if n.startswith(".") else n for n in re.findall(r"[0-9]*\.?[0-9]+", u.sizes[0].value)]
+    largest = max(numbers, key=Decimal)
+    if Decimal(largest) == 0:
+        return None
+    if u.sizes[0].unit == "cm":
+        return largest
+    text = format(Decimal(largest) / 10, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+# ---------- T、N、M ----------
+
+def _t(primary: _Unit | None, size: str | None, units: list[_Unit], lesions: list[_Unit], spread: _Spread) -> tuple[list[str], Note]:
+    def blank(why: str) -> tuple[list[str], Note]:
+        return [], Note("t", False, f"T：{why}，請自行勾選")
+
+    if primary is None:
+        return blank("看不出原發病灶")
+    side = next(iter(primary.sides)) if len(primary.sides) == 1 else None
+    satellites = [u for u in spread.lungs if u is not primary]
+    other_lobe = [u for u in satellites if u.lobes and not u.lobes & primary.lobes and u.sides == {side}]
+    unknown = [u for u in lesions if u is not primary and not _is_metastasis(u)]
+    invasion = any(_INVASION.search(_affirmed(u.text)) for u in units)
+    if other_lobe and len(primary.lobes) == 1:   # 已是最高的 T4，不受大小與侵犯影響
+        by_size = [_size_option(size)] if size and not _SUBSOLID.search(primary.text) else []
+        return [*by_size, "T4_nodule"], Note("t", True, "T：T4（同側不同肺葉的轉移結節），請確認有沒有其他要勾的條件")
+    if _several(primary) or unknown or any(u.lobes & primary.lobes or not u.lobes for u in satellites):
+        return blank("還有其他肺部病灶，看不出是不是衛星結節")
+    if len(primary.lobes) > 1:
+        return blank("病灶跨幾個肺葉（侵犯鄰近肺葉至少 T2a）")
+    if invasion:
+        return blank("寫了可能影響 T 的描述（侵犯、塌陷、支氣管等）")
+    if _SUBSOLID.search(primary.text):
+        return blank("毛玻璃或部分實質病灶要依實質部分的大小判定")
+    if size is None:
+        return blank("沒有可用的大小")
+    return [_size_option(size)], Note("t", True, f"T：{t_by_size(size)}（只依大小；有侵犯或衛星結節時請修改）")
+
+
+def _size_option(size: str) -> str:
+    t = t_by_size(size)
+    return f"{t}_size" if t in ("T3", "T4") else t
+
+
+def _n_of(scope: str, side: str | None) -> str | None:
+    if _N3_SITE.search(scope):
+        return "N3"
+    sides = find_sides(scope, letters=True)
+    near = bool(_N1_SITE.search(scope))
+    middle = bool(_N2_SITE.search(scope))
+    if side and (near or middle) and ("bilateral" in sides or sides - {side}):
+        return "N3"
+    if side and sides == {side} and (near or middle):
+        return "N2" if middle or _SUBCARINAL.search(scope) else "N1"
+    return "N2" if _SUBCARINAL.search(scope) and not near and not middle else None
+
+
+def _n(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: list[str]) -> tuple[list[str], Note]:
+    described = any(_NODE.search(_affirmed(u.text)) for u in units)
+    if spread.nodes:
+        side = next(iter(primary.sides)) if primary and len(primary.sides) == 1 else None
+        found = [_n_of(scope, side) for scope in spread.nodes]
+        best = max((n for n in found if n), default=None)
+        contradicted = any(_is_n0(t) for t in negatives)
+        if best and not contradicted and (best == "N3" or None not in found and not spread.unsure_n):
+            if best == "N2":
+                return [], Note("n", False, "N：N2，請選 N2a（單站）或 N2b（多站）")   # 範例只勾細項
+            return [best], Note("n", True, f"N：{best}")
+        return [], Note("n", False, "N：看不出淋巴結轉移的側別或位置，請自行勾選")
+    if described or spread.unsure_n:
+        return [], Note("n", False, "N：寫了淋巴結，但看不出是不是轉移，請自行勾選")
+    if any(_is_n0(t) for t in negatives):
+        return ["N0"], Note("n", True, "N：N0")
+    return [], Note("n", False, "N：沒有寫淋巴結的結論，請自行勾選（寫 No lymphadenopathy 會勾 N0）")
+
+
+def _is_n0(text: str) -> bool:
+    m = _N0.fullmatch(text)
+    if not m or _PLAIN_NODE.fullmatch(text):
+        return False
+    sites = m.group("sites").lower()
+    named = re.search(r"mediastinal|hilar|axillary|supraclavicular", sites)
+    return not named or "mediastinal" in sites and "hilar" in sites    # 只寫一處時，其他地方不知道
+
+
+def _m(primary: _Unit | None, units: list[_Unit], spread: _Spread, negatives: list[str]) -> tuple[list[str], Note]:
+    def blank(why: str) -> tuple[list[str], Note]:
+        return [], Note("m", False, f"M：{why}，請自行勾選")
+
+    m0 = any(_M0.fullmatch(t) for t in negatives)
+    side = next(iter(primary.sides)) if primary and len(primary.sides) == 1 else None
+    lungs = [u for u in spread.lungs if u is not primary]
+    contralateral = bool(side) and any(u.sides - {side} for u in lungs)
+    unclear_lung = primary in spread.lungs or any(not u.sides for u in lungs) or bool(lungs and not side)
+    if m0 and (spread.organs or spread.pleura or lungs or spread.unsure_m or unclear_lung):
+        return blank("有的地方寫沒有轉移，有的地方寫了轉移")
+    if len(spread.organs) > 1:
+        return ["M1c2"], Note("m", True, "M：M1c2（多個器官的胸外轉移）")
+    if spread.unsure_m or unclear_lung:
+        return blank("寫了轉移，但不確定或看不出位置")
+    if spread.organs:
+        scopes = next(iter(spread.organs.values()))
+        many, one = any(_MANY.search(s) for s in scopes), any(_ONE.search(s) for s in scopes)
+        if many and not one:
+            return ["M1c1"], Note("m", True, "M：M1c1（單一器官的多處胸外轉移）")
+        if one and not many and len(scopes) == 1:
+            return ["M1b"], Note("m", True, "M：M1b（單一胸外轉移）")
+        return blank("看不出胸外轉移是單一還是多處（M1b 或 M1c1）")
+    if spread.pleura or contralateral:
+        return ["M1a"], Note("m", True, "M：M1a")
+    if m0:
+        effusion = any(_EFFUSION.search(_affirmed(u.text)) for u in units)
+        return ["M0"], Note("m", True, "M：M0" + ("（寫了積液，請確認不是惡性積液）" if effusion else ""))
+    if any(_EFFUSION.search(_affirmed(u.text)) for u in units):
+        return blank("寫了積液，看不出是不是惡性")
+    return blank("沒有寫遠端轉移的結論（寫 No distant metastasis 會勾 M0）")
+
+
+def _split_negative(text: str) -> list[str]:
+    """「No lymphadenopathy or distant metastasis」是 N0 也是 M0；前半不是淋巴結的結論就不拆。"""
+    m = _N0_M0.fullmatch(text)
+    return [m.group(1), f"No {m.group(2)}"] if m and _is_n0(m.group(1)) else [text]
+
+
+# ---------- 主流程 ----------
+
+def prefill(text: str, answers: dict[str, str] | None = None) -> Prefill:
+    form: dict = {"modality": [], "location": [], "size": None, "size_cm": None, "t": [], "n": [], "m": []}
+    interp = interpret(text, answers)
+    if interp.parsed.errors:
+        return Prefill(form, errors=interp.parsed.errors)
+
+    units = _units(interp)
+    lesions = _lesions(units)
+    primary = _primary(lesions)
+    spread = _spread(units)
+    # 「No A, B」看不出 B 有沒有、還沒回答時，否定句都不採用
+    pending = any(q.id.startswith("negative:") and q.value in (None, "skip") for q in interp.questions)
+    negatives = [] if pending else [t for n in interp.negatives for t in _split_negative(n.text)]
+
+    notes = [Note("modality", True, "Imaging Modality：CT")]
+    form["modality"] = ["CT"]                    # 本系統只做胸部 CT
+    if primary is None:
+        notes.append(Note("location", False, "Location：看不出哪一個是原發病灶，請自行勾選（可在原發病灶寫 lung cancer 與肺葉）"))
+    elif len(primary.lobes) > 1:
+        notes.append(Note("location", False, "Location：病灶跨幾個肺葉，請自行勾選"))
+    else:
+        form["location"] = sorted(primary.lobes)
+        notes.append(Note("location", True, f"Location：{LABELS[form['location'][0]]}"))
+
+    size = _size_cm(primary) if primary else None
+    if size:
+        form["size"], form["size_cm"] = "measurable", size
+        notes.append(Note("size", True, f"Size：{size} cm"))
+    else:
+        notes.append(Note("size", False, "Size：看不出原發病灶目前的大小，請自行填寫"))
+
+    form["t"], t_note = _t(primary, size, units, lesions, spread)
+    form["n"], n_note = _n(primary, units, spread, negatives)
+    form["m"], m_note = _m(primary, units, spread, negatives)
+    return Prefill(form, (*notes, t_note, n_note, m_note))
