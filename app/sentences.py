@@ -54,6 +54,7 @@ class Paragraph:
     title: str | None           # 肺葉全名（首字大寫）；other 沒有標題，由組合報告時決定位置
     source: Source
     sentences: tuple[Sentence, ...]
+    section: str | None = None  # 寬鬆輸入：統一格式的段落 key；None 時由組合報告決定
 
 
 @dataclass(frozen=True)
@@ -89,15 +90,20 @@ class Unit:
     location: str | None        # 給 LLM 看的肺葉全名
     lobes: tuple[str, ...]
     items: tuple[Item, ...]
+    section: str | None = None
+    raw: bool = False           # 意思不明、照原文印，不交給 LLM（app/loose.py）
+    line: int | None = None     # 寬鬆輸入的行號
 
     @property
     def order(self) -> tuple[int, int]:
-        return (0 if self.kind == "lobe" else 1, self.index)
+        """肺部在前、其他在後；同類依輸入順序。"""
+        lung = self.kind == "lobe" or self.section == "lungs"
+        return (0 if lung else 1, self.index if self.line is None else self.line)
 
     @property
     def keyword_text(self) -> str:
         """LLM 無法使用時放進報告的關鍵字原文。"""
-        return ", ".join(i.text for i in self.items) if self.kind == "lobe" else self.items[0].text
+        return ", ".join(i.text for i in self.items) if self.kind == "lobe" else "; ".join(i.text for i in self.items)
 
     @property
     def keyword_impression(self) -> str:
@@ -119,12 +125,18 @@ def build_units(parsed: ParsedKeywords) -> list[Unit]:
             id=uid, kind="lobe", index=i, title=_title(f.lobes),
             location=" and ".join(LOBE_NAMES[a] for a in f.lobes), lobes=f.lobes,
             items=tuple(Item(f"{uid}.{n}", t) for n, t in enumerate(f.items, 1)),
+            line=parsed.finding_lines[i] if parsed.finding_lines else None,
         ))
     for i, text in enumerate(parsed.other):
         uid = f"O{i + 1}"
         # other 一行是一個發現（逗號常是「發現, 部位」，例如 internal fixation plate, L clavicle），不再拆開
-        units.append(Unit(id=uid, kind="other", index=i, title=None, location=None, lobes=(),
-                          items=(Item(f"{uid}.1", text),)))
+        place = parsed.places[i] if parsed.places else None
+        texts = place.items if place else (text,)
+        title = place.title if place else None
+        units.append(Unit(id=uid, kind="other", index=i, title=title, location=title.lower() if title else None, lobes=(),
+                          items=tuple(Item(f"{uid}.{n}", t) for n, t in enumerate(texts, 1)),
+                          section=place.section if place else None, raw=bool(place and place.raw),
+                          line=parsed.other_lines[i] if parsed.other_lines else None))
     return units
 
 
@@ -234,7 +246,7 @@ _FINDING_TERMS = [
     ("aah", r"\bAAH\b|\batypical\s+adenomatous\s+hyperplasia\b"),
     ("ais", r"\bAIS\b|\badenocarcinoma\s+in\s+situ\b"),
     ("mia", r"\bMIA\b|\bminimally[- ]invasive(?:\s+adenocarcinoma)?\b"),
-    ("nodule", r"\bnodul\w*"),
+    ("nodule", r"\b(?:micro)?nodul\w*"),
     ("mass", r"\bmass(?:es)?\b"),
     ("consolidation", r"\bconsolidat\w*"),
     ("opacity", r"\bopacit(?:y|ies)\b"),
@@ -248,6 +260,7 @@ _FINDING_TERMS = [
     ("calcification", r"\bcalcif\w*"),
     ("atelectasis", r"\batelecta\w*"),
     ("bronchiectasis", r"\bbronchiect\w*|\bbrochiect\w*"),
+    ("reticular", r"\bretic?ul\w*|\brecticul\w*"),
     ("honeycombing", r"\bhoneycomb\w*"),
     ("thickening", r"\bthicken\w*"),
     ("surgery", r"\bstitch\w*|\bsutur\w*|\bpost-?op\w*|\bsurg\w*|\boperat\w*|\blobectom\w*|\bresect\w*|\bVATS\b|\bwedge\b"),
@@ -265,6 +278,16 @@ _FINDING_TERMS = [
     ("new", r"\bnew(?:ly)?\b"),
     ("increase", r"\bincreas\w*|\benlarg\w*|\bprogress\w*|\bgrow\w*|\blarger\b"),
     ("decrease", r"\bdecreas\w*|\bsmaller\b|\bregress\w*|\brespon\w*|\bshr[iu]nk\w*|\bimprov\w*|\breduc\w*"),
+    # 程度、數量與「沒有急性變化」這類關鍵字沒寫、模型常自己加的詞（2026/12/29 實測 qwen3:8b）
+    ("prominent", r"\bprominent\w*"),
+    ("mild", r"\bmild\w*|\bminimal\w*|\bslight\w*"),
+    ("moderate", r"\bmoderate\w*"),
+    ("severe", r"\bsevere\w*|\bmarked\w*|\bextensive\w*"),
+    ("multiple", r"\bmultiple\b|\bnumerous\b|\bseveral\b"),
+    ("diffuse", r"\bdiffuse\w*"),
+    ("acute", r"\bacute\w*"),
+    ("residual", r"\bresidual\b"),
+    ("complication", r"\bcomplicat\w*"),
 ]
 # 判讀的不確定語氣：關鍵字沒有卻寫了（pneumonia → Pneumonia is suspected，反向測試 report_08），或關鍵字有卻沒寫
 # （likely meta → metastasis）都標示。consistent with 等肯定說法醫師原文也常用，不比對
@@ -468,7 +491,12 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
                         out[n] = Sentence(out[n].text, out[n].issues + (HEDGE_DROPPED,))
             sentences[uid] = out
 
-    uncovered = [uid for uid in sentences if cited[uid] != {i.id for i in by_id[uid].items}]
+    # 引用了關鍵字卻沒把發現寫出來（漏掉 nodules）也算沒寫進句子
+    def missing(uid: str) -> bool:
+        written = set().union(*(extract(s.text).finding for s in sentences[uid]))
+        return bool(set().union(*(extract(i.text, keyword=True).finding for i in by_id[uid].items)) - written)
+
+    uncovered = [uid for uid in sentences if cited[uid] != {i.id for i in by_id[uid].items} or missing(uid)]
 
     impression: list[tuple[tuple, frozenset[str], set[str], ImpressionItem]] = []   # (排序鍵, 單位 id, 引用的項目, 項目)
     covered: set[str] = set()
@@ -555,9 +583,10 @@ def plan_sentences(parsed: ParsedKeywords) -> SentencePlan:
     phrases = apply_phrases(parsed)
     units = tuple(build_units(parsed))
     warnings = _other_lobe_warnings(parsed)
-    if not units:
+    asked = [u for u in units if not u.raw]
+    if not asked:
         return SentencePlan(parsed, phrases, units, None, warnings)
-    prompt = build_prompt(list(units), parsed.cmp_date)
+    prompt = build_prompt(asked, parsed.cmp_date)
     if len(units) > MAX_LLM_UNITS or len(prompt) > MAX_PROMPT_CHARS:
         return SentencePlan(parsed, phrases, units, None,
                             warnings + (f"異常項目太多（上限 {MAX_LLM_UNITS} 項），未交給 LLM，已放入關鍵字原文",))
@@ -626,17 +655,21 @@ def assemble(plan: SentencePlan, output: dict | None, warnings: list[str] | tupl
     parsed, phrases, units = plan.parsed, plan.phrases, plan.units
     warnings = list(warnings)
     fallback: Source = "pending" if pending else "keywords"
-    checked = _verify(list(units), output, parsed.cmp_date) if output is not None else None
+    checked = _verify([u for u in units if not u.raw], output, parsed.cmp_date) if output is not None else None
 
     # 段落：句型與 LLM 依輸入順序，肺葉在前、other 在後
     blocks: list[tuple[tuple, Paragraph, Unit | None]] = []
+    def phrase_order(i: int) -> tuple[int, int]:
+        return (0, parsed.finding_lines[i] if parsed.finding_lines else i)
+
     for m in phrases.matched:
-        blocks.append(((0, m.finding), Paragraph("lobe", m.finding, m.title, "phrase", (Sentence(m.text),)), None))
+        blocks.append((phrase_order(m.finding), Paragraph("lobe", m.finding, m.title, "phrase", (Sentence(m.text),)), None))
     for u in units:
         if checked and u.id in checked.sentences:
-            para = Paragraph(u.kind, u.index, u.title, "llm", tuple(checked.sentences[u.id]))
+            para = Paragraph(u.kind, u.index, u.title, "llm", tuple(checked.sentences[u.id]), u.section)
         else:
-            para = Paragraph(u.kind, u.index, u.title, fallback, (Sentence(u.keyword_text),))
+            para = Paragraph(u.kind, u.index, u.title, "keywords" if u.raw else fallback, (Sentence(u.keyword_text),),
+                             u.section)
         blocks.append((u.order, para, u))
     blocks.sort(key=lambda b: b[0])
     paragraphs = tuple(p for _, p, _ in blocks)
@@ -644,19 +677,19 @@ def assemble(plan: SentencePlan, output: dict | None, warnings: list[str] | tupl
 
     if checked:
         for u in units:
-            if u.id not in checked.sentences:
+            if u.id not in checked.sentences and not u.raw:
                 warnings.append(f"第 {number[u.id]} 段 LLM 沒有產生句子，已放入關鍵字原文")
         warnings += [f"第 {number[uid]} 段有關鍵字沒有寫進句子" for uid in checked.uncovered]
 
     # Impression：依輸入順序；LLM 漏掉的段落放關鍵字原文；D 的追蹤句放最後
     items: list[tuple[tuple, ImpressionItem]] = [
-        ((0, m.finding), ImpressionItem(m.impression, "phrase")) for m in phrases.matched]
+        (phrase_order(m.finding), ImpressionItem(m.impression, "phrase")) for m in phrases.matched]
     if checked:
         items += checked.impression
     for u in units:
         if not checked or u.id not in checked.impression_units:
-            items.append((u.order, ImpressionItem(u.keyword_impression, fallback)))
-            if checked:
+            items.append((u.order, ImpressionItem(u.keyword_impression, "keywords" if u.raw else fallback)))
+            if checked and not u.raw:
                 warnings.append(f"Impression 缺少第 {number[u.id]} 段的發現，已放入關鍵字原文")
     items.sort(key=lambda x: x[0])
     impression = [item for _, item in items]

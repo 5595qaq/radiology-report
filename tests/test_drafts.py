@@ -555,6 +555,22 @@ def test_api_returns_rule_part_then_llm_result(api):
     assert client.get(f"/api/drafts/{body['id']}").headers["cache-control"] == "no-store"
 
 
+def test_api_replaced_draft_is_cancelled(api):
+    """回答補充問題會重新產生：被取代的工作不再佔用生成名額。"""
+    client = api["client"]
+    first = client.post("/api/drafts", json={"text": "格式: A\nLLL: nodule 1mm\n"}).json()
+    poll_until(client, first["id"], "running")
+    second = client.post("/api/drafts", json={"text": "格式: A\nLLL: nodule 2mm\n", "replaces": first["id"]}).json()
+    poll_until(client, second["id"], "running")
+    assert client.get(f"/api/drafts/{first['id']}").status_code == 404
+    resolve(api, 1, reply(2))
+    poll_until(client, second["id"], "done")
+    third = client.post("/api/drafts", json={"text": "格式: A\nLLL: nodule 3mm\n", "replaces": second["id"]}).json()
+    assert client.get(f"/api/drafts/{second['id']}").json()["status"] == "done"     # 已完成的不刪
+    assert client.post("/api/drafts", json={"text": "", "replaces": "nope"}).status_code == 200
+    assert third["id"]
+
+
 def test_api_queue_full_returns_rule_part_with_warning(api):
     client = api["client"]
     first = client.post("/api/drafts", json={"text": "格式: A\nLLL: nodule 1mm\n"}).json()

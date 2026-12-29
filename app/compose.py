@@ -22,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.checks import MAX_CHARS, char_count
 from app.formats import FORMATS, MAX_ITEMS, Format, Key, Paragraph, ReportInput, ReportResult, Text, render
-from app.keywords import UNIFIED, parse_keywords
+from app.keywords import UNIFIED
+from app.loose import MAX_OPEN, SKIP, Interpretation, Question, interpret, tidy
 from app.lung_form import LungForm, generate as generate_form
 from app.phrases import apply_phrases
 
@@ -44,6 +45,7 @@ FIELD_CHOICES = {
 }
 _CANCER = re.compile(r"\b(?:cancers?|ca|\w*carcinomas?|malignan\w*|metasta\w*|meta|tumou?rs?|\w*lymphoma|\w*sarcoma|leuk[ae]*mia"
                      r"|myeloma|melanoma|HCC|NSCLC|SCLC|SCC|RCC)\b|癌|腫瘤|惡性|轉移|白血病", re.IGNORECASE)
+ASKED_FIELDS = {"contrast", "purpose", "symptom"}   # 不放在固定欄位，需要時才問（questions()）
 _MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
 # 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {
@@ -64,8 +66,8 @@ FORMAT_EXAMPLES = {
     "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
     "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification\n"
          "other: internal fixation plate, L clavicle",
-    "U": "CMP: 2023/12/18\nLUL: GGO 4 mm, stable\nRUL: post-op thickening + stitches, stable\n"
-         "other: internal fixation plate, L clavicle\nrec: f/u 3m",
+    "U": "non-contrast\nComparison: 2023/12/18\nStable GGO 4 mm in LUL\nBilateral bronchiectasis\nNo cardiomegaly\n"
+         "S/P vertebroplasty of T12\nf/u 3m",
 }
 
 # 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
@@ -81,6 +83,7 @@ class DraftParagraph(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["lobe", "other"]
     title: Annotated[str, StringConstraints(max_length=200)] | None = None
+    section: Key | None = None   # 寬鬆輸入決定的段落（統一格式）；None 時依 kind 決定
     text: Text
     # 草稿的來源；keywords／pending 是關鍵字原文（沒有肺葉），合併進 B、D 的肺段落時要加上肺葉標題
     source: Literal["phrase", "llm", "keywords", "pending"] | None = None
@@ -91,6 +94,7 @@ class ComposeRequest(BaseModel):
     paragraphs／impression／recommendation：草稿結果（recommendation 是沒被句型用掉的 rec 原文）。"""
     model_config = ConfigDict(extra="forbid")
     keywords: Text
+    answers: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)   # 補充問題的答案（app/loose.py）
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     paragraphs: list[DraftParagraph] = Field(default=[], max_length=MAX_ITEMS)
     impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
@@ -147,10 +151,12 @@ def options() -> dict:
         "formats": [{"id": f, "name": FORMATS[f].name,
                      "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES.get(n),
                                  "multiline": n in _MULTILINE_FIELDS,
+                                 "asked": n in ASKED_FIELDS,
                                  "choices": [{"value": v, "label": t} for v, t in FIELD_CHOICES.get(n, ())],
                                  "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],
+        "sections": {s.key: s.title for s in FORMATS[UNIFIED].sections},
         "lobes": [{"abbr": k, "name": v} for k, v in LOBE_NAMES.items()],
     }
 
@@ -187,6 +193,56 @@ def _with_lobe(p: DraftParagraph) -> str:
     return f"{p.title}:\n{text}" if p.kind == "lobe" and p.title else text
 
 
+def _with_title(p: DraftParagraph) -> str:
+    text = tidy(p.text) if p.source in ("keywords", "pending") else p.text.strip()
+    return f"{p.title}:\n{text}" if p.title else text
+
+
+def _add_negatives(fmt: Format, interp: Interpretation, sections: dict[str, str], abnormal: set[str]) -> None:
+    """醫師自己寫的否定句。內容已在正常句時，只有該段有異常（不印正常句）才印；
+    正常句沒有寫到的接在該段最後；看不出部位的放 Others。"""
+    normal = {s.key: s.normal for s in fmt.sections}
+    for negative in interp.negatives:
+        hit = next((k for k in negative.sections if k in abnormal), None)
+        if negative.covered and hit is None:
+            continue
+        key = hit or next((k for k in negative.sections if k in normal), "others")
+        before = sections[key] if key in sections else normal.get(key)
+        if key == "lungs" and key in abnormal:    # 肺葉小標題之前，避免看起來屬於最後一個肺葉
+            sections[key] = f"{negative.text}\n{before}"
+        else:
+            sections[key] = f"{before}\n{negative.text}" if before else negative.text
+
+
+def questions(interp: Interpretation, fields: dict[str, str]) -> list[dict]:
+    """畫面要問的補充問題：欄位類（顯影劑、檢查目的、症狀）加上輸入中意思不明的地方。
+    還沒回答的最多同時列 MAX_OPEN 題，其餘在提醒中說明。"""
+    parsed = interp.parsed
+    if parsed.errors or parsed.format != UNIFIED:
+        return []
+    asked: list[Question] = []
+    if interp.contrast is None:
+        asked.append(Question("contrast", "choice", "有沒有打顯影劑？（必答）", choices=FIELD_CHOICES["contrast"],
+                              field=True, required=True, value=fields.get("contrast")))
+    asked += interp.questions
+    if not parsed.findings and not parsed.other:
+        asked.append(Question("purpose", "choice", "沒有輸入異常。這次為什麼做檢查？（用來寫 Impression）",
+                              choices=FIELD_CHOICES["purpose"], field=True, value=fields.get("purpose")))
+        if fields.get("purpose") == "symptom":
+            asked.append(Question("symptom", "text", "是什麼症狀？（英文，例如 chest pain）", field=True,
+                                  value=fields.get("symptom")))
+    out, still_open = [], 0
+    for q in asked:
+        if q.value is None or q.error:
+            still_open += 1
+            if still_open > MAX_OPEN:
+                continue
+        out.append({"id": q.id, "kind": q.kind, "text": q.text, "lines": list(q.lines),
+                    "choices": [{"value": v, "label": t} for v, t in q.choices], "field": q.field,
+                    "required": q.required, "value": q.value, "error": q.error})
+    return out
+
+
 def _all_normal_impression(fmt: Format, fields: dict[str, str], has_form: bool) -> tuple[str | None, list[str]]:
     """沒有輸入任何異常時的 Impression（U）：依醫師選的檢查目的；資訊不足就留空並說明原因，不猜。"""
     if has_form:
@@ -203,21 +259,24 @@ def _all_normal_impression(fmt: Format, fields: dict[str, str], has_form: bool) 
     lines = [purpose["text"].format(symptom=symptom)]
     if "cmp_date" in fields and fmt.all_normal_compared:
         lines.append(fmt.all_normal_compared.format(cmp_date=fields["cmp_date"]))
-        warnings.append("有 CMP，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
+        warnings.append("有 Comparison 日期，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
     return "\n".join(lines), warnings   # 同一條、不編號
 
 
 def compose(req: ComposeRequest) -> ReportResult:
-    parsed = parse_keywords(req.keywords)
+    interp = interpret(req.keywords, req.answers)
+    parsed = interp.parsed
     if parsed.errors:
         return ReportResult(None, parsed.errors)
     fmt = FORMATS[parsed.format]
     errors: list[str] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(interp.notes)
 
-    fields = {k: v.strip() for k, v in req.fields.items() if v.strip()}
+    fields = {k: v.strip() for k, v in req.fields.items() if v.strip() and v.strip() != SKIP}
     if set(req.fields) - set(input_fields(fmt.id)):
         errors.append(f"{fmt.label} 沒有這個欄位")
+    if fmt.uses_contrast and interp.contrast:
+        fields["contrast"] = interp.contrast      # 醫師寫在輸入中的優先
     if parsed.cmp_date and "cmp_date" in fmt.placeholders:
         fields["cmp_date"] = parsed.cmp_date
         if "stable_items" in fmt.placeholders and "stable_items" not in fields:
@@ -227,6 +286,9 @@ def compose(req: ComposeRequest) -> ReportResult:
     paragraphs: list[Paragraph] = []
     sections: dict[str, str] = {}
     entered = [p for p in req.paragraphs if p.text.strip()]
+    placed = [p for p in entered if p.section is not None]
+    if {p.section for p in placed} - {s.key for s in fmt.sections if not s.dynamic}:
+        return ReportResult(None, (f"{fmt.label} 沒有這個段落",))
     if fmt.free:
         others = [p.text.strip() for p in entered if p.kind == "other"]
         for p in entered:
@@ -237,7 +299,7 @@ def compose(req: ComposeRequest) -> ReportResult:
                 others = []
     else:
         for kind, group in (("lobe", "lung"), ("other", "other")):
-            items = [p for p in entered if p.kind == kind]
+            items = [p for p in entered if p.kind == kind and p.section is None]
             if not items:
                 continue
             place, key = _place(fmt, group)
@@ -249,16 +311,26 @@ def compose(req: ComposeRequest) -> ReportResult:
             elif place == "section":
                 section = next(s for s in fmt.sections if s.key == key)
                 sections[key] = "\n".join(_with_lobe(p) if section.lobe_headings else _line(p) for p in items)
-                if section.normal:
-                    warnings.append(f"{fmt.label} 的異常寫進「{section.title}」，"
-                                    "未印該段的正常句，請確認其餘正常的部分")
             else:
                 errors.append(f"{fmt.label} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+
+        for s in fmt.sections:      # 沒有標題的（手術）與左右肺在前，肺葉在後：避免看起來屬於上一個肺葉
+            texts = [_with_title(p) for p in sorted(placed, key=lambda p: p.title is not None) if p.section == s.key]
+            if texts:
+                sections[s.key] = "\n".join([*texts, *([sections[s.key]] if s.key in sections else [])])
+        for s in fmt.sections:                    # 發現和別的部位寫在一起、放在別段：這一段也不可印正常句
+            if s.key in interp.mixed:
+                sections.setdefault(s.key, "")
+        replaced = [s.title for s in fmt.sections if s.key in sections and s.normal]
+        if replaced:
+            warnings.append(f"{'、'.join(replaced)} 有異常，所以沒有印{'這幾段' if len(replaced) > 1 else '這一段'}的正常句。"
+                            "其他部分如果正常、想寫進報告，請自己加一行，例如 No consolidation")
 
     if fmt.purposes and fields.get("purpose", next(iter(fmt.purposes))) not in fmt.purposes:
         errors.append("檢查目的不正確，請重新選擇")
 
     # ---------- Impression 與 Recommendation ----------
+    abnormal = set(sections)                      # 有異常的段落（之後加的術後句不算）
     impression = [i for i in req.impression if i.strip()]
     if fmt.purposes and not entered:
         warnings.append("沒有輸入任何異常，各部位都印正常句，請確認")
@@ -271,6 +343,7 @@ def compose(req: ComposeRequest) -> ReportResult:
         if extra and req.lung_form is None:
             sections.update({s.key: f"{extra[s.key]}\n{s.normal}" for s in fmt.sections if s.key in extra})
             warnings.append("檢查目的是「胸部腫瘤術後追蹤」，已寫術後變化與沒有局部復發的句子，請確認與影像相符")
+    _add_negatives(fmt, interp, sections, abnormal)
     tail = apply_phrases(parsed).impression_tail
     impression_tail = None
     if tail and impression and impression[-1].strip() == tail:
@@ -300,6 +373,7 @@ def compose(req: ComposeRequest) -> ReportResult:
     if errors:
         return ReportResult(None, tuple(errors), tuple(warnings))
     result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
+                                omitted=[k for k, v in sections.items() if not v.strip()],
                                 impression=impression, impression_tail=impression_tail,
                                 recommendation=recommendation))
     warnings += [w for w in result.warnings if w != _OVER]

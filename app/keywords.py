@@ -75,6 +75,15 @@ class LobeFinding:
 
 
 @dataclass(frozen=True)
+class Place:
+    """寬鬆輸入（app/loose.py）的非肺葉發現要放的位置。"""
+    section: str | None              # U.yaml 的段落 key；None 放 Others
+    title: str | None                # 段落內的小標題（Right Lung、Both Lungs）
+    items: tuple[str, ...]           # 合成一項的各行原文（手術與縫線）
+    raw: bool = False                # 意思不明：照原文印，不交給 LLM
+
+
+@dataclass(frozen=True)
 class ParsedKeywords:
     format: str | None = None
     cmp_date: str | None = None
@@ -83,6 +92,10 @@ class ParsedKeywords:
     rec: str | None = None
     rec_months: str | None = None    # rec 中的追蹤月數，例如 "3"、"3-6"
     errors: tuple[str, ...] = ()
+    # 以下由寬鬆輸入填入：other 各項的位置，與 findings、other 在輸入中的行號（決定順序）
+    places: tuple[Place | None, ...] = ()
+    finding_lines: tuple[int, ...] = ()
+    other_lines: tuple[int, ...] = ()
 
 
 def parse_keywords(text: str) -> ParsedKeywords:
@@ -120,7 +133,7 @@ def parse_keywords(text: str) -> ParsedKeywords:
                 else:
                     errors.append(f"第 {n} 行：格式只能是 A–E")
             elif lower == "cmp":
-                normalized = _normalize_date(value)
+                normalized = normalize_date(value)
                 if normalized:
                     values["cmp_date"] = normalized
                 else:
@@ -183,6 +196,12 @@ def _split_items(value: str) -> list[str]:
 
 def _finding(lobes: tuple[str, ...], value: str) -> LobeFinding:
     items = tuple(i for i in _split_items(value) if i)
+    sizes, prev = sizes_of(items)
+    return LobeFinding(lobes=lobes, items=items, sizes=sizes, prev_sizes=prev)
+
+
+def sizes_of(items: tuple[str, ...]) -> tuple[tuple[Size, ...], tuple[Size, ...]]:
+    """（目前大小, 舊片大小）"""
     sizes: list[Size] = []
     prev: list[Size] = []
     for item in items:
@@ -191,10 +210,10 @@ def _finding(lobes: tuple[str, ...], value: str) -> LobeFinding:
         cut = marker.start() if marker else len(item)
         for m in _SIZE.finditer(item):
             (prev if m.start() >= cut else sizes).append(Size(m.group(1), m.group(2).lower()))
-    return LobeFinding(lobes=lobes, items=items, sizes=tuple(sizes), prev_sizes=tuple(prev))
+    return tuple(sizes), tuple(prev)
 
 
-def _normalize_date(value: str) -> str | None:
+def normalize_date(value: str) -> str | None:
     """2023/12/18、2023.12./14、2023/6/29 → YYYY/MM/DD；只有年月或日期不存在時回傳 None（不補日）。"""
     m = _DATE.fullmatch(value)
     if not m:

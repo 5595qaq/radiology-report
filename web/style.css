@@ -44,6 +44,13 @@ main[hidden], nav[hidden] { display: none; }
 #report-fields label { display: block; margin: 0.4rem 0; }
 #report-fields input:not([type="radio"]), #report-fields textarea { width: 100%; box-sizing: border-box; }
 #report-fields fieldset label { display: inline-block; margin: 0.15rem 1rem 0.15rem 0; }
+#questions { background: #fff8e1; border: 1px solid #c9a227; padding: 0.4rem 0.8rem; margin: 0.6rem 0; }
+#questions fieldset { border: 0; border-bottom: 1px solid #e6d9a8; margin: 0; padding: 0.4rem 0; }
+#questions fieldset:last-child { border-bottom: 0; }
+#questions label { display: inline-block; margin: 0.15rem 1rem 0.15rem 0; }
+#questions code { display: block; white-space: pre-wrap; color: #555; }
+#questions .error { color: #b00020; }
+#questions .answered legend { color: #666; }
 .field-hint { color: #666; font-size: 0.85rem; margin-top: 0.15rem; }
 .field-hint code { font-family: ui-monospace, Consolas, monospace; background: #f3f3f3; padding: 0 0.2rem; }
 .field-usage { margin-left: 1rem; }

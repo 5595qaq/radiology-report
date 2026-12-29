@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.compose import FORMAT_EXAMPLES, ComposeRequest, compose, input_fields
 from app.formats import FORMATS
 from app.keywords import parse_keywords
+from app.loose import interpret
 from app.main import app
 from app.report_checks import check_report
 from app.sentences import assemble, plan_sentences
@@ -19,12 +20,12 @@ client = TestClient(app)
 
 def draft(keywords: str, fields=None, impression=None, contrast="without"):
     """不經 LLM 的完整流程：關鍵字 → 草稿 → 組合。"""
-    parsed = parse_keywords(keywords)
+    parsed = interpret(keywords).parsed
     assert parsed.errors == (), parsed.errors
     d = assemble(plan_sentences(parsed), None)
     return compose(ComposeRequest(
         keywords=keywords, fields={**(fields or {}), **({"contrast": contrast} if contrast else {})},
-        paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source,
+        paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source, "section": p.section,
                      "text": " ".join(s.text for s in p.sentences)} for p in d.paragraphs],
         impression=impression if impression is not None else [i.text for i in d.impression],
         recommendation=d.recommendation))
@@ -71,7 +72,7 @@ def test_abnormal_layout_lobes_under_lungs():
                          "Another imaging study may be warranted in 3 months.")
     assert "\n" not in text.replace("\r\n", "")
     assert not any("沒有輸入任何異常" in w for w in result.warnings)
-    assert any("統一格式" in w and "Lungs" in w for w in result.warnings)
+    assert any("Lungs 有異常" in w and "沒有印這一段的正常句" in w for w in result.warnings)
     assert not any("格式 U" in w for w in result.warnings)
 
 
@@ -290,7 +291,7 @@ def test_chest_surgery_follow_up_adds_postsurgical_sentence():
     result = draft("", fields=fields)
     assert f"Lungs:\r\n{POST_OP}\r\nNo suspicious pulmonary nodule or mass. No consolidation.\r\n" in result.text
     assert any("術後變化" in w for w in result.warnings)
-    assert not any("未印該段的正常句" in w for w in result.warnings)
+    assert not any("沒有印這" in w for w in result.warnings)
     # 其他檢查目的、有輸入異常、附勾選表時都不寫
     assert POST_OP not in draft("", fields={"purpose": "follow_up"}).text
     assert POST_OP not in draft("other: coronary artery calcification\n", fields=fields).text
