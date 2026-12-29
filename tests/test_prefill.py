@@ -165,6 +165,58 @@ def test_every_result_is_a_valid_form():
         LungForm(imaging_date="2026/12/29", **form(text))
 
 
+# ---------- code review 找到的寫法 ----------
+
+@pytest.mark.parametrize("text", ["RUL mass 5 cm with calcification\nLLL nodule 8 mm",
+                                  "RUL mass 5 cm\nRUL calcified granuloma\nLLL nodule 8 mm",
+                                  "RUL mass 5 cm with inflammation\nLLL nodule 8 mm"])
+def test_benign_word_does_not_hide_the_mass(text):
+    f = form(text)
+    assert (f["location"], f["size_cm"], f["t"]) == ([], None, [])
+
+
+@pytest.mark.parametrize("text", [
+    "RUL mass 5 cm without calcification but invading chest wall", "RUL mass 3 cm without cavitation and with chest wall invasion",
+    "RUL mass 3 cm with satellite nodule", "RUL mass 3 cm infiltrating the mediastinum", "RUL mass 3 cm with esophageal involvement",
+    "RUL mass 3 cm crossing the fissure", "RUL mass with 1.5 cm cavity", "RUL mass 3 cm encircling SVC",
+    "RUL mass 3 cm\nLymphangitic carcinomatosis in RLL",
+])
+def test_unrecognised_description_leaves_t_blank(text):
+    assert form(text)["t"] == []
+
+
+@pytest.mark.parametrize("text", [
+    "other: bone metastases (-)", "other: No liver, bone metastases", "other: right hilar LN metastasis (-)",
+    "other: bone metastases: no", "other: bone metastases negative", "No liver, bone metastases",
+])
+def test_denied_metastasis_is_not_ticked(text):
+    f = form(f"RUL mass 3 cm\n{text}")
+    assert f["n"] == [] and f["m"] == []
+
+
+@pytest.mark.parametrize("text, n", [
+    ("Right hilar LN metastasis\nEnlarged left supraclavicular LN", []), ("Right hilar LN metastasis\nEnlarged mediastinal LNs", []),
+    ("Right hilar LN metastasis with left pleural metastasis", []),
+    ("No lymphadenopathy\nEnlarged right paratracheal node 2 cm", []), ("No lymphadenopathy\nEnlarged right paratracheal lesion", []),
+])
+def test_other_nodes_leave_n_blank(text, n):
+    assert form(f"RUL mass 3 cm\n{text}")["n"] == n
+
+
+def test_nodes_without_lymph_are_nodes():
+    assert form("RUL mass 3 cm\nNo lymphadenopathy\nRight hilar nodes metastasis")["n"] == []
+    assert form("RUL mass 3 cm\nRight hilar nodes metastasis")["n"] == ["N1"]
+
+
+def test_loose_tl_spine():
+    """縮寫展開會把 T-L spine 變成 T-left spine。"""
+    assert form("RUL mass 3 cm\nMultiple T-L spine osteolytic change, likely meta")["m"] == ["M1c1"]
+
+
+def test_count_word_of_the_mass_is_not_the_metastasis():
+    assert form("RUL solitary mass 3 cm with bone metastasis")["m"] == []
+
+
 # ---------- API ----------
 
 def test_api():

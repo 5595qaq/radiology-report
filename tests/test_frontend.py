@@ -338,5 +338,7 @@ def test_prefill_keeps_manual_ticks_and_blocks_copy_while_loading():
 def test_manual_ticks_forgotten_for_next_patient():
     """複製後或全部清除後，手動勾選不沿用到下一位病人。"""
     code = report_js()
-    assert "manualGroups.clear()" in code[code.index("async function onCopy()"):code.index("function showApp(")]
-    assert "manualGroups.clear()" in code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "markFormCopied()" in code[code.index("async function onCopy()"):code.index("function showApp(")]
+    assert 'el("copy").addEventListener("click", markFormCopied)' in code
+    assert "of copiedGroups) manualGroups.delete" in code[code.index("async function generate("):code.index("async function poll(")]
+    assert "forgetManual()" in code[code.index("function clearAll()"):code.index("async function init()")]

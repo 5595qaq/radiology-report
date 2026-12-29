@@ -43,6 +43,7 @@
   const FORM_GROUPS = { "imaging-date": "imaging_date", "size-cm": "size", "location-other": "location",
                         protocol: "protocol", "other-findings": "other_findings" };
   const manualGroups = new Set();
+  const copiedGroups = new Set();   // 複製前手動改的：下一次「產生草稿」起不再沿用
   let prefillSeq = 0;
   let prefilling = false;     // 自動勾選的結果回來前不能複製
 
@@ -386,6 +387,10 @@
     if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
     const seq = ++draftSeq;
     if (!answered && isNextReport(keywords)) forgetAnswers();
+    if (!answered) {                     // 勾選已複製過：換下一份，不沿用上一位病人手動改的勾選
+      for (const group of copiedGroups) manualGroups.delete(group);
+      copiedGroups.clear();
+    }
     ++prefillSeq;
     prefilling = false;
     showNotes([]);
@@ -488,10 +493,21 @@
     }));
   }
 
+  function markFormCopied() {
+    for (const group of manualGroups) copiedGroups.add(group);
+  }
+
+  function forgetManual() {
+    manualGroups.clear();
+    copiedGroups.clear();
+  }
+
   function onFormEdit(event) {
     if (mode === "revise") return;       // 修訂分期的勾選來自貼上的原勾選表，不算這份報告的
     const group = FORM_GROUPS[event.target.id] || event.target.name;
-    if (group) manualGroups.add(group);
+    if (!group) return;
+    manualGroups.add(group);
+    copiedGroups.delete(group);          // 複製之後才填的，屬於下一份
   }
 
   // ---------- 組合報告 ----------
@@ -635,7 +651,7 @@
     } else {
       message = (await copyText(reportText())) ? "已複製" : "複製失敗，請手動選取報告文字複製";
       copied = true;                     // 之後填的欄位算下一份
-      manualGroups.clear();
+      markFormCopied();
       freshFields.clear();
     }
     el("report-copy-status").textContent = message;
@@ -662,7 +678,7 @@
     // 勾選表分頁的勾選也清掉，避免把上一位病人的勾選表附到下一份報告
     el("attach-lung-form").checked = false;
     fillForm({});
-    manualGroups.clear();
+    forgetManual();
     ++prefillSeq;
     prefilling = false;
     showNotes([]);
@@ -741,11 +757,12 @@
     el("mode-new").addEventListener("click", () => {
       composeOk = false;
       updateCopy();
-      prefillAndCompose();
+      setTimeout(prefillAndCompose, 0);  // app.js 的 setMode 可能比較晚註冊，等 mode 改好
     });
-    el("load-original").addEventListener("click", () => manualGroups.clear());   // 勾選換成原勾選表的內容
+    el("copy").addEventListener("click", markFormCopied);     // 勾選表分頁自己的複製
+    el("load-original").addEventListener("click", forgetManual);   // 勾選換成原勾選表的內容
     el("mode-revise").addEventListener("click", recomposeForm);
-    el("clear").addEventListener("click", () => { manualGroups.clear(); showNotes([]); recomposeForm(); });
+    el("clear").addEventListener("click", () => { forgetManual(); showNotes([]); recomposeForm(); });
     el("goto-lung").addEventListener("click", () => showApp("lung"));
     el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);
