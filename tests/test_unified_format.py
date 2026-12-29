@@ -160,6 +160,20 @@ BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visu
     ("Mass in the anterior mediastinum.", MEDIASTINUM),
     ("Thymoma 3 cm.", MEDIASTINUM),
     ("Mediastinal cyst.", MEDIASTINUM),
+    ("A mass measuring 4 cm in the anterior mediastinum.", MEDIASTINUM),
+    ("A 4 cm mass is noted in the anterior mediastinum.", MEDIASTINUM),
+    ("Mass in the left anterior mediastinum.", MEDIASTINUM),
+    ("Mass at the anterior mediastinum.", MEDIASTINUM),
+    ("Anterior mediastinal mass 4 cm, R/O thymoma.", MEDIASTINUM),
+    ("Mediastinal nodule 2 cm.", MEDIASTINUM),
+    ("Mediastinal 4.5 cm mass.", MEDIASTINUM),
+    ("Mediastinal neoplasm.", MEDIASTINUM),
+    ("Mediastinal and right hilar bulky mass.", MEDIASTINUM),
+    ("Thymic soft tissue mass 3 cm.", MEDIASTINUM),
+    ("Status post thymectomy, recurrent mediastinal mass 3 cm.", MEDIASTINUM),
+    ("Mediastinal teratoma.", MEDIASTINUM),
+    ("Tumor invading the mediastinum.", MEDIASTINUM),
+    ("Mediastinal invasion is suspected.", MEDIASTINUM),
 ])
 def test_other_contradicting_normal_sentence_is_flagged(other, line):
     """other: 的異常放在 Others，該部位的正常句仍會印：要提醒醫師刪改那一句。"""
@@ -171,7 +185,11 @@ def test_other_contradicting_normal_sentence_is_flagged(other, line):
 
 @pytest.mark.parametrize("other", ["Thyroid nodule 8 mm.", "Internal fixation plate in the left clavicle.",
                                    "Small juxtapleural fat.", "Coronary artery calcification.",
-                                   "Abdominal aortic aneurysm.", "Fatty liver.", "Mediastinal shift to the left.", "Soft tissue nodule in contact with pleura."])
+                                   "Abdominal aortic aneurysm.", "Fatty liver.", "Mediastinal shift to the left.",
+                                   "Status post thymectomy for thymoma.", "Previously resected thymoma.", "Ovarian teratoma.",
+                                   "S/P resection of mediastinal mass.", "R/O mediastinal mass.",
+                                   "Mediastinal shift due to a left pleural-based lipoma.",
+                                   "No invasion of the mediastinum.", "Soft tissue nodule in contact with pleura."])
 def test_unrelated_other_is_not_flagged(other):
     text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
                                   paragraphs=[{"kind": "other", "title": None, "text": other}])).text
@@ -313,6 +331,20 @@ def test_n_stage_needs_abnormal_lymph_node_description(nodes, flagged):
     text = compose(ComposeRequest(keywords="RLL: mass 25mm\n", fields={"contrast": "with"}, paragraphs=paragraphs,
                                   impression=["A mass measuring 25 mm in the RLL."], lung_form=form)).text
     assert any(i.item == 6 for i in check_report(text)) == flagged
+
+
+@pytest.mark.parametrize("t, flagged", [("T4_invasion", True), ("T1c", False)])
+def test_t4_invasion_ticked_asks_to_confirm_no_mediastinal_mass(t, flagged):
+    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RUL"], "size": "measurable",
+            "size_cm": "2.5", "t": [t], "n": ["N0"], "m": ["M0"]}
+    result = compose(ComposeRequest(
+        keywords="RUL: mass 25mm\n", fields={"contrast": "with"}, lung_form=form, impression=["A 25 mm mass in the RUL."],
+        paragraphs=[{"kind": "lobe", "title": "Right Upper Lobe", "text": "A mass measuring 25 mm in the RUL."}]))
+    assert result.errors == ()
+    lines = result.text.split("\r\n")
+    hits = [i for i in check_report(result.text) if "T4" in i.message and "縱隔" in i.message]
+    assert bool(hits) == flagged
+    assert all(lines[i.line - 1] == MEDIASTINUM for i in hits)
 
 
 def test_heading_of_three_lobes_is_not_flagged():

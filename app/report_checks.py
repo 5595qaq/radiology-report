@@ -241,6 +241,10 @@ _I = re.IGNORECASE
 _LN = r"(?:lymph\s*nodes?|L\.?\s?Ns?\b)"
 _SIZE_WORD = r"[0-9.]+\s*(?:mm|cm)\b"
 _BONE = r"(?:ribs?|vertebra\w*|spine|spinal|sternum|sternal|scapul\w*|clavic\w*|bones?)"
+_MASS = r"(?:mass(?:es)?|tumou?rs?|lesions?|cysts?|nodules?|neoplasms?|lipomas?|teratomas?|h(?:a)?ematomas?)"
+# 縱隔與腫塊之間可以夾的字（大小、形容詞、動詞）；換到其他部位或只是移位時不算
+_GAP = (r"(?:(?!(?:shift\w*|displac\w*|deviat\w*|abut\w*|adjacent|near|lymph|lungs?|lobes?|pleura\w*|RUL|RML|RLL|LUL|LLL)\b)"
+        r"[\w./,-]+\s+)")
 _ORGANS = [
     ("淋巴結",
      re.compile(rf"\blymphadenopath\w*|\b(?:enlarg\w*|prominent|bulky|necrotic)\s+(?:[\w-]+\s+){{0,3}}{_LN}"
@@ -275,9 +279,12 @@ _ORGANS = [
     ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
                       r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
      re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$", _I)),   # 單獨一行：格式 D 的 Vessels
-    ("縱隔腫塊", re.compile(r"\bmediastinal\s+(?:[\w-]+\s+){0,2}(?:mass(?:es)?|tumou?rs?|lesions?|cysts?)\b"
-                          r"|\b(?:mass(?:es)?|tumou?rs?|lesions?|cysts?)\s+(?:in|of|within|from)\s+(?:the\s+)?(?:[\w-]+\s+)?mediastinum\b"
-                          r"|\bthymomas?\b|\bthymic\s+(?:mass|tumou?r|lesion|cyst|carcinoma)\w*|\bteratomas?\b", _I),
+    ("縱隔腫塊", re.compile(rf"\bmediastinal\s+{_GAP}{{0,4}}{_MASS}\b"
+                          rf"|\b{_MASS}\s+{_GAP}{{0,8}}(?:in|of|within|from|at)\s+(?:the\s+)?(?:[\w-]+\s+){{0,3}}mediastinum\b"
+                          rf"|\bthymic\s+{_GAP}{{0,3}}(?:{_MASS}|carcinomas?)\b|\bthymomas?\b", _I),
+     re.compile(r"\bmediastinal\s+mass", _I), None),
+    ("縱隔侵犯", re.compile(rf"\b(?:inva(?:d|s)\w*|infiltrat\w*|encas\w*|extend\w*\s+(?:in)?to)\s+{_GAP}{{0,4}}mediastinum\b"
+                          r"|\bmediastinal\s+(?:invasion|infiltration|extension)\b", _I),
      re.compile(r"\bmediastinal\s+mass", _I), None),
     ("主動脈瘤", re.compile(r"^(?!(?=.*\babdominal\b)(?!.*\b(?:thoracic|ascending|arch|descending|root)\b))(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
      re.compile(r"\baortic\s+aneurysm", _I), None),
@@ -302,6 +309,11 @@ _NEGATION = re.compile(r"\b(?:no|not|without|negative\s+for|absence\s+of)\b"
 _PLAIN_SENTENCE = re.compile(r"(?<=[.;])\s+|(?<=[a-z0-9)]\.)(?=[A-Z][a-z])")
 
 
+# 已切除的腫塊不算現有的異常（thymectomy for thymoma、resected thymoma）；逗號後面另外描述的照算
+_REMOVED = re.compile(r"\b(?:thymectomy|resection|resected|excision|excised|removal|removed|history)\b"
+                      r"(?:\s+(?!with\b|and\b|but\b)[\w-]+){0,4}?\s+(?:mediastinal\s+(?:mass|tumou?r|cyst|lesion)\w*|thymoma\w*|teratoma\w*)", _I)
+
+
 def _plain_sentences(report: _Report, rows: list[int]) -> list[tuple[int, str]]:
     return [(i, s) for i in rows for s in _PLAIN_SENTENCE.split(report.lines[i]) if s.strip()]
 
@@ -312,8 +324,10 @@ def _check_normal_vs_abnormal(report: _Report) -> list[Issue]:
     issues = []
     for label, abnormal, negated, normal in _ORGANS:
         def is_abnormal(s: str) -> bool:
-            return (not _RULE_OUT.search(s) and not (normal and normal.search(s))
-                    and bool(abnormal.search(_NEGATION.sub(" ", s))))
+            # R/O 之後是鑑別診斷，不算描述；前面已寫出的異常照算（mediastinal mass, R/O thymoma）
+            described_part = _REMOVED.sub(" ", s[:m.start()] if (m := _RULE_OUT.search(s)) else s)
+            return (not (normal and normal.search(s))
+                    and bool(abnormal.search(_NEGATION.sub(" ", described_part))))
 
         # 正常句：否定了這類異常、而且同一句沒有肯定的同類描述（without pathologic fracture 不算正常句）
         normal_line = next((i for i, s in findings if not is_abnormal(s) and (
@@ -368,6 +382,13 @@ def _check_form(text: str, report: _Report) -> list[Issue]:
     # 6 N 分期要有淋巴結描述
     if form.n & {"N1", "N2", "N2a", "N2b", "N3"} and not _describes_nodes(report):
         issues.append(Issue("consistency", "勾選了 N 分期，但報告沒有淋巴結描述（或只寫沒有腫大）", line, 6))
+
+    # 4 勾了 T4 侵犯縱隔（這一項也包含其他構造），報告卻寫 No mediastinal mass
+    if "T4_invasion" in form.t:
+        i = next((i for i, s in _plain_sentences(report, report.findings_body)
+                  if any(re.search(r"\bmediastinal\s+mass", m.group(), _I) for m in _NEGATION.finditer(s))), None)
+        if i is not None:
+            issues.append(Issue("consistency", "勾選表 T4 勾了侵犯縱隔等構造，但這行寫沒有縱隔腫塊，請確認這句", i + 1, 4))
 
     # 7 M1c、N2 要細分
     if "M1c" in form.m and not form.m & {"M1c1", "M1c2"}:
