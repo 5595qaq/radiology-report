@@ -207,7 +207,7 @@ def _add_negatives(fmt: Format, interp: Interpretation, sections: dict[str, str]
         if negative.covered and hit is None:
             continue
         key = hit or next((k for k in negative.sections if k in normal), "others")
-        before = sections.get(key) or normal.get(key)
+        before = sections[key] if key in sections else normal.get(key)
         if key == "lungs" and key in abnormal:    # 肺葉小標題之前，避免看起來屬於最後一個肺葉
             sections[key] = f"{negative.text}\n{before}"
         else:
@@ -318,6 +318,9 @@ def compose(req: ComposeRequest) -> ReportResult:
             texts = [_with_title(p) for p in sorted(placed, key=lambda p: p.title is not None) if p.section == s.key]
             if texts:
                 sections[s.key] = "\n".join([*texts, *([sections[s.key]] if s.key in sections else [])])
+        for s in fmt.sections:                    # 發現和別的部位寫在一起、放在別段：這一段也不可印正常句
+            if s.key in interp.mixed:
+                sections.setdefault(s.key, "")
         replaced = [s.title for s in fmt.sections if s.key in sections and s.normal]
         if replaced:
             warnings.append(f"{'、'.join(replaced)} 有異常，所以沒有印{'這幾段' if len(replaced) > 1 else '這一段'}的正常句。"
@@ -370,6 +373,7 @@ def compose(req: ComposeRequest) -> ReportResult:
     if errors:
         return ReportResult(None, tuple(errors), tuple(warnings))
     result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
+                                omitted=[k for k, v in sections.items() if not v.strip()],
                                 impression=impression, impression_tail=impression_tail,
                                 recommendation=recommendation))
     warnings += [w for w in result.warnings if w != _OVER]

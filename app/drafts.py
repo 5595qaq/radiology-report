@@ -143,6 +143,12 @@ class DraftQueue:
                 del self.jobs[job.id]
         self._pump()
 
+    def cancel(self, job_id: str) -> None:
+        """醫師回答補充問題後重新產生：取消被取代的工作。編號不存在、已完成或屬於同步 API 時不做事。"""
+        job = self.jobs.get(job_id)
+        if job is not None and job.waiter is None and job.status in ("queued", "running"):
+            self._drop(job, "replaced")
+
     def discard(self, job: Job) -> None:
         """同步 API 取走結果後立即刪除；還沒完成（呼叫端被取消）時取消工作。"""
         if job.status in ("queued", "running"):

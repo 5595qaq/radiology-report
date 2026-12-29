@@ -58,7 +58,7 @@ def test_example_1():
 
 def test_example_2_unanswered_keeps_original_and_flags():
     interp = interpret(EXAMPLE_2)
-    assert ids(interp) == ["resected:2", "join:4", "lobe:2.1"]
+    assert ids(interp) == ["resected:2.2", "join:4", "lobe:2.2-0"]
     result = draft(EXAMPLE_2)
     assert result.errors == ()
     lungs = section(result.text, "Lungs")
@@ -72,17 +72,17 @@ def test_example_2_unanswered_keeps_original_and_flags():
 
 
 def test_example_2_answers():
-    resected = draft(EXAMPLE_2, {"resected:2": "resected"}).text
+    resected = draft(EXAMPLE_2, {"resected:2.2": "resected"}).text
     assert "lung nodules" not in resected and "Bilateral bronchiectasis" in resected   # 只拿掉切除的結節
     assert "tatus post right VATS right upper lobe/right middle lobe wedge resection" in resected
-    assert "lobe:2.1" not in ids(interpret(EXAMPLE_2, {"resected:2": "resected"}))
-    present = draft(EXAMPLE_2, {"resected:2": "present", "lobe:2.1": "RLL", "join:4": "same"}).text
+    assert "lobe:2.2-0" not in ids(interpret(EXAMPLE_2, {"resected:2.2": "resected"}))
+    present = draft(EXAMPLE_2, {"resected:2.2": "present", "lobe:2.2-0": "RLL", "join:4": "same"}).text
     assert "Right Lower Lobe:\r\nRight lung nodules" in present.replace("right lung", "Right lung")
     assert "reticular patchy micronodules in right upper lobe, right middle lobe" in present
 
 
 def test_skip_is_accepted_and_not_asked_again():
-    answers = {"resected:2": "skip", "join:4": "skip", "lobe:2.1": "skip"}
+    answers = {"resected:2.2": "skip", "join:4": "skip", "lobe:2.2-0": "skip"}
     interp = interpret(EXAMPLE_2, answers)
     assert all(q["value"] == "skip" for q in questions(interp, {}))
     assert draft(EXAMPLE_2, answers).errors == ()
@@ -244,8 +244,8 @@ def test_invalid_comparison_date_is_reported():
 
 
 def test_invalid_answers_are_ignored():
-    interp = interpret(EXAMPLE_2, {"resected:2": "x", "lobe:2.1": "LUL", "nope": "y"})
-    assert {q.id: q.value for q in interp.questions} == {"resected:2": None, "join:4": None, "lobe:2.1": None}
+    interp = interpret(EXAMPLE_2, {"resected:2.2": "x", "lobe:2.2-0": "LUL", "nope": "y"})
+    assert {q.id: q.value for q in interp.questions} == {"resected:2.2": None, "join:4": None, "lobe:2.2-0": None}
 
 
 def test_at_most_three_open_questions():
@@ -300,7 +300,7 @@ def test_unclear_item_is_not_sent_to_llm():
 
 def test_drafts_api_returns_questions():
     data = client.post("/api/drafts", json={"text": EXAMPLE_2}).json()
-    assert [q["id"] for q in data["questions"]] == ["resected:2", "join:4", "lobe:2.1"]
+    assert [q["id"] for q in data["questions"]] == ["resected:2.2", "join:4", "lobe:2.2-0"]
     assert data["result"]["paragraphs"][0]["section"] == "lungs"
     data = client.post("/api/drafts/questions", json={"text": "", "fields": {"contrast": "with"}}).json()
     assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with"), ("purpose", None)]

@@ -381,13 +381,14 @@
     const seq = ++draftSeq;
     if (!answered && isNextReport(keywords)) forgetAnswers();
     clearTimeout(pollTimer);
+    const replaces = draft && draft.id && !finished() ? draft.id : null;   // 舊的還沒完成就取消，不佔用共用的佇列
     draft = null;
     resetReport();
     renderDraft();
     showList("keyword-errors", []);
     setStatus("送出中…");
     el("generate").disabled = true;
-    const data = await request("/api/drafts", draftBody(keywords));
+    const data = await request("/api/drafts", { ...draftBody(keywords), replaces });
     if (seq !== draftSeq) return;
     el("generate").disabled = false;
     if (data.errors && data.errors.length) {

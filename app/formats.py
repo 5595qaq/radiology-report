@@ -178,6 +178,7 @@ class ReportInput(BaseModel):
     format: FormatId
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     sections: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
+    omitted: list[Key] = Field(default=[], max_length=MAX_ITEMS)   # 整段不印（發現寫在別段，不可印正常句）
     paragraphs: list[Paragraph] = Field(default=[], max_length=MAX_ITEMS)
     impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
     impression_tail: Text | None = None   # 接在 Impression 最後、不編號的一行（D 的追蹤句，依範例 report_04、20）
@@ -290,6 +291,8 @@ def render(data: ReportInput) -> ReportResult:
             paragraphs(s.group)
             continue
         entered = data.sections.get(s.key, "").strip()
+        if not entered and s.key in data.omitted:
+            continue
         if entered:
             block(heading(s.title), entered)
         elif s.normal:

@@ -91,6 +91,7 @@ class DraftRequest(ParseRequest):
     text: Text   # 比貼上報告的上限短：在 event loop 上解析，不可太久
     answers: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
+    replaces: str | None = Field(default=None, max_length=64)   # 被這份取代、還沒完成的工作編號：取消，不佔用佇列
 
 
 class ReviseRequest(BaseModel):
@@ -295,6 +296,8 @@ def _sentence_json(result: SentenceResult) -> dict:
 async def create_draft(request: DraftRequest, drafts: DraftQueue | None = Depends(get_drafts)) -> dict:
     """先回規則部分（常見句型；交給 LLM 的段落暫放關鍵字原文，source 為 pending）與工作編號。
     不需要 LLM、LLM 未設定或排隊已滿時 id 為 null、status 為 done，result 即最後結果。"""
+    if drafts is not None and request.replaces:
+        drafts.cancel(request.replaces)
     interp = interpret(request.text, request.answers)
     parsed = interp.parsed
     if parsed.errors:
