@@ -22,7 +22,9 @@ from app.checks import MAX_CHARS, char_count
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "formats"
 CRLF = "\r\n"
-FormatId = Literal["A", "B", "C", "D", "E"]
+FormatId = Literal["A", "B", "C", "D", "E", "U"]   # U：統一格式（沒寫「格式:」時使用）
+CONTRAST = ("without", "with")   # 有無顯影劑（欄位 contrast），由醫師選擇
+NO_CONTRAST_CHOICE = "請選擇有沒有打顯影劑"
 
 # 格式 D 的醫師原文用大寫的 FINDINGS:／IMPRESSION:（report_04、report_20），其他格式用首字大寫
 _UPPER_HEADINGS = {"D"}
@@ -50,6 +52,8 @@ class Section:
     dynamic: bool = False          # 醫師輸入段落的位置（A、C）：group 為 lung 放異常肺葉，other 放 other:
     group: str = "other"           # GROUPS 之一
     optional: bool = False         # 沒輸入、也沒有正常句時不印
+    lobe_headings: bool = False    # 肺葉寫進這一段時，每個肺葉前面印肺葉全名（U）
+    by_contrast: dict[str, str] | None = None   # 正常句依有無顯影劑而不同（U 的血管）
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,8 @@ class Header:
     title: str | None
     text: str
     optional: bool = False         # 欄位沒填時印標題、內容留空並提醒（Clinical Information）；否則算錯誤
+    omit_if_empty: bool = False    # 欄位沒填時整段不印（U 的 Comparison）
+    by_contrast: dict[str, str] | None = None   # 依有無顯影劑而不同（U 的 Technique）
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,16 @@ class Format:
         texts = [h.text for h in self.headers]
         texts += [s.template for s in self.sections if s.template]
         texts += [self.all_normal or "", self.recommendation[1] if self.recommendation else ""]
-        return {name for t in texts for name in _fields(t)}
+        return {name for t in texts for name in _fields(t)} | ({"contrast"} if self.uses_contrast else set())
+
+    @property
+    def uses_contrast(self) -> bool:
+        return any(x.by_contrast for x in (*self.headers, *self.sections))
+
+    @property
+    def label(self) -> str:
+        """訊息中的稱呼。"""
+        return self.name if self.id == "U" else f"格式 {self.id}"
 
     @property
     def has_paragraphs(self) -> bool:
@@ -85,6 +100,13 @@ class Format:
 
 def _fields(template: str) -> list[str]:
     return [name for _, name, _, _ in Formatter().parse(template) if name]
+
+
+def _by_contrast(raw: dict, path: Path) -> dict[str, str] | None:
+    value = raw.get("by_contrast")
+    if value is not None and set(value) != set(CONTRAST):
+        raise ValueError(f"{path.name}: by_contrast 需同時有 {'、'.join(CONTRAST)}")
+    return value
 
 
 def _load(path: Path) -> Format:
@@ -108,6 +130,8 @@ def _load(path: Path) -> Format:
                     raise ValueError(f"{path.name}: 段落 {s['key']} 沒有標題")
                 sections.append(Section(key=s["key"], title=s["title"], normal=s.get("normal"),
                                         template=s.get("template"), optional=bool(s.get("optional")),
+                                        lobe_headings=bool(s.get("lobe_headings")),
+                                        by_contrast=_by_contrast(s, path),
                                         group=group))
         order = [GROUPS.index(s.group) for s in sections]
         if order != sorted(order):
@@ -118,7 +142,8 @@ def _load(path: Path) -> Format:
     rec = cfg.get("recommendation")
     fmt = Format(
         id=cfg["id"], name=cfg["name"],
-        headers=tuple(Header(h.get("title"), h["default"], bool(h.get("optional"))) for h in cfg.get("header", [])),
+        headers=tuple(Header(h.get("title"), "" if h.get("by_contrast") else h["default"], bool(h.get("optional")),
+                             bool(h.get("omit_if_empty")), _by_contrast(h, path)) for h in cfg.get("header", [])),
         sections=tuple(sections), free=free, numbered_sections=numbered,
         all_normal=(cfg.get("impression") or {}).get("all_normal"),
         recommendation=(rec["title"], rec["default"]) if rec else None,
@@ -172,24 +197,28 @@ def render(data: ReportInput) -> ReportResult:
 
     # ---------- 輸入檢查 ----------
     if set(data.fields) - fmt.placeholders:
-        errors.append(f"格式 {fmt.id} 沒有這個欄位")
+        errors.append(f"{fmt.label} 沒有這個欄位")
     known = {s.key for s in fmt.sections if not s.dynamic}
     if set(data.sections) - known:
-        errors.append(f"格式 {fmt.id} 沒有這個段落")
+        errors.append(f"{fmt.label} 沒有這個段落")
     if data.paragraphs and not fmt.has_paragraphs:
-        errors.append(f"格式 {fmt.id} 沒有異常段落，請改填對應的段落")
+        errors.append(f"{fmt.label} 沒有異常段落，請改填對應的段落")
     elif not fmt.free:
         slots = {s.group for s in fmt.sections if s.dynamic}
         if any(p.group not in slots for p in data.paragraphs):
-            errors.append(f"格式 {fmt.id} 沒有這類段落")
+            errors.append(f"{fmt.label} 沒有這類段落")
     if any(not p.title.strip() for p in data.paragraphs):
         errors.append("段落標題未填")
     if any(re.search(r"[\r\n]", p.title) for p in data.paragraphs):
         errors.append("段落標題不可換行")
     if data.recommendation is not None and fmt.recommendation is None:
-        errors.append(f"格式 {fmt.id} 沒有 Recommendation 段落")
+        errors.append(f"{fmt.label} 沒有 Recommendation 段落")
     if "cmp_date" in fields and not _valid_date(fields["cmp_date"]):
         errors.append("比較日期需為 YYYY/MM/DD")
+
+    contrast = fields.get("contrast")
+    if fmt.uses_contrast and contrast not in CONTRAST:
+        return ReportResult(None, (*errors, NO_CONTRAST_CHOICE))
 
     def fill(template: str, required: bool, where: str) -> str | None:
         """欄位都有就填入；required 時缺欄位算錯誤；非 required 時欄位全缺就不印、缺一部分算錯誤。"""
@@ -213,7 +242,12 @@ def render(data: ReportInput) -> ReportResult:
 
     # ---------- 標頭 ----------
     for h in fmt.headers:
-        value = fill(h.text, not h.optional, h.title or "標頭")
+        if h.by_contrast:
+            block(h.title, h.by_contrast[contrast])
+            continue
+        value = fill(h.text, not (h.optional or h.omit_if_empty), h.title or "標頭")
+        if value is None and h.omit_if_empty:
+            continue
         block(h.title, value or "")
         if value is None and h.optional:
             out.append("")   # 標題下留一行空白給醫師填
@@ -249,10 +283,11 @@ def render(data: ReportInput) -> ReportResult:
             paragraphs(s.group)
             continue
         entered = data.sections.get(s.key, "").strip()
+        normal = s.by_contrast[contrast] if s.by_contrast else s.normal
         if entered:
             block(heading(s.title), entered)
-        elif s.normal:
-            block(heading(s.title), s.normal)
+        elif normal:
+            block(heading(s.title), normal)
         elif s.template:
             text = fill(s.template, False, s.title)
             if text:

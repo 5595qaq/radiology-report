@@ -1,0 +1,80 @@
+# 統一格式：關鍵字沒有寫「格式:」時使用（取代醫師自行選擇 A–E）
+# 段落順序：心 → 肺 → 縱隔 → 骨 → 其它（醫師 2026/12/22 回覆）。
+#
+# 注意：這份的正常句是「暫定版」，不全是醫師原文，待醫師確認（docs/spec.md「待醫師確認」C 類）。
+#   來源標 [暫定] 的句子由使用者 2026/12/29 提供（網路資料＋AI 整理）；標 [原文] 的取自醫師範例。
+#   只收胸部的句子；腹部、骨盆、腦部不在胸部 CT 的完整掃描範圍，不收。
+#
+# 有無顯影劑由醫師選擇（欄位 contrast：without 或 with），沒選就不產生報告。
+#   by_contrast：兩種各用一句，會取代 default／normal。
+id: U
+name: 統一格式
+
+header:
+  - title: "Clinical Information"
+    default: "{clinical_info}"
+    optional: true        # 醫師自己填；沒填時印標題、內容留空
+  - title: "Technique"
+    by_contrast:
+      without: "Axial imaging of the chest was obtained without contrast."   # [原文] D
+      with: "CT of the chest with IV contrast."   # [暫定] 提供的句子是胸腹骨盆，只保留胸部
+  - title: "Comparison"
+    default: "CT chest dated {cmp_date}"   # [原文] report_17
+    omit_if_empty: true   # 沒有 CMP 就整段不印，不代寫「沒有舊片」
+
+findings:
+  - key: heart
+    title: "Heart"
+    group: heart
+    normal: "The heart is normal in size. No pericardial effusion or nodularity."   # 第一句 [原文] D；第二句 [暫定]
+  - key: lungs
+    title: "Lungs"
+    group: lung
+    lobe_headings: true   # 有異常時依肺葉列出，每個肺葉前面印肺葉全名
+    normal: "No suspicious pulmonary nodule or mass. No consolidation."   # [暫定]
+  - key: airway
+    title: "Airway"
+    group: lung
+    normal: "The trachea and main bronchi are patent."   # [暫定]
+  - key: pleura
+    title: "Pleura"
+    group: lung
+    normal: "No pleural effusion, thickening or nodularity."   # [暫定]
+  - key: lymph_nodes
+    title: "Lymph Nodes"
+    group: mediastinum
+    normal: "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria."   # [暫定]
+  - key: vessels
+    title: "Vessels"
+    group: mediastinum
+    by_contrast:
+      without: "unremarkable."   # [原文] D；沒有顯影劑看不出血管內的 filling defect
+      with: "The great vessels are patent, without filling defect or encasement."   # [暫定]
+  - key: chest_wall
+    title: "Chest Wall"
+    group: bone
+    normal: "No chest wall invasion or rib destruction."   # [暫定]
+  - key: bones
+    title: "Bones"
+    group: bone
+    normal: "No suspicious lytic or sclerotic osseous lesion."   # [暫定]
+  - key: others
+    title: "Others"
+    group: other
+    normal: null
+    optional: true
+
+impression:
+  numbered: true
+  # 全部正常時的 Impression 待決定（docs/doctor-review/unified-format-sample.md 問題 3）：先留空並提醒
+
+recommendation:
+  title: "Recommendation"
+  default: "Continue clinical follow-up. Another imaging study may be warranted in {months} months."   # [原文] A
+
+# 常用異常句型：與 A、C 的醫師原文逐字相同（tests/test_unified_format.py 確認）
+phrases:
+  post_op_change: "There is focal interlobular thickening over the {lobe}. Adjacent to this area, surgical stitches are visualized, consistent with previous operative intervention."
+  post_op_impression: "Focal interlobular thickening with adjacent surgical stitches in the {lobe}, consistent with post-operative changes. This appears stable when compared to the prior study from {cmp_date}."
+  stable_ggo: "A ground-glass opacity (GGO) measuring {size_mm} mm is noted in the {lobe_abbr}. There has been no change in the size or appearance of this GGO compared to the previous CT scan performed in {cmp_date}. This stability suggests a benign etiology, though continued monitoring is advised."
+  stable_ggo_impression: "Stable GGO measuring {size_mm} mm in the {lobe_abbr} with no change since the previous CT scan in {cmp_date}."

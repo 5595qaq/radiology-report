@@ -34,9 +34,6 @@ legend { font-weight: 600; }
 footer { padding: 0.6rem 1.2rem; color: #888; font-size: 0.85rem; border-top: 1px solid #eee; }
 main[hidden], nav[hidden] { display: none; }
 #keywords { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
-#format-picker { margin: 0 0 0.6rem; }
-#format-options label { display: inline-block; margin: 0.15rem 1rem 0.15rem 0; white-space: nowrap; }
-#format-options b { font-family: ui-monospace, Consolas, monospace; }
 #keyword-help { margin: 0.4rem 0 0.6rem; font-size: 0.9rem; border: 1px solid #ddd; padding: 0.3rem 0.6rem; }
 #keyword-help summary { cursor: pointer; font-weight: 600; }
 #keyword-help table { border-collapse: collapse; margin: 0.3rem 0; }
@@ -45,7 +42,8 @@ main[hidden], nav[hidden] { display: none; }
 #phrase-list { margin: 0.2rem 0 0.4rem; }
 #phrase-list code { display: inline-block; white-space: pre; }
 #report-fields label { display: block; margin: 0.4rem 0; }
-#report-fields input, #report-fields textarea { width: 100%; box-sizing: border-box; }
+#report-fields input:not([type="radio"]), #report-fields textarea { width: 100%; box-sizing: border-box; }
+#report-fields fieldset label { display: inline-block; margin: 0.15rem 1rem 0.15rem 0; }
 .field-hint { color: #666; font-size: 0.85rem; margin-top: 0.15rem; }
 .field-hint code { font-family: ui-monospace, Consolas, monospace; background: #f3f3f3; padding: 0 0.2rem; }
 .field-usage { margin-left: 1rem; }

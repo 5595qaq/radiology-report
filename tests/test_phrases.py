@@ -161,7 +161,7 @@ def test_parsed_with_errors_is_rejected():
 @pytest.mark.parametrize("fmt, example", [(f, e) for f, es in PHRASE_EXAMPLES.items() for e in es])
 def test_phrase_examples_really_trigger_phrases(fmt, example):
     """畫面告訴醫師「這樣寫會套用常見句型」，只寫這幾行（含前提的 CMP、肺葉病灶）就必須真的套用。"""
-    keywords = f"格式: {fmt}\n{example}\n"
+    keywords = f"{example}\n" if fmt == "U" else f"格式: {fmt}\n{example}\n"   # U：不寫格式
     parsed = parse_keywords(keywords)
     assert parsed.errors == ()
     result = apply_phrases(parsed)

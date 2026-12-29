@@ -1,16 +1,16 @@
-# 統一報告格式：初稿（請醫師確認）
+# 統一報告格式（請醫師確認）
 
-目前系統有 A–E 五種格式，每次都要先選。看過您提供的 20 份報告後，我們發現骨架其實相同，想改成**一種格式**，以後不用再選。
+原本每次要先選 A–E 其中一種格式，現在改成**一種格式**，不用再選。打開後只要選**有沒有打顯影劑**，再輸入異常。
 
-程式還沒有改，等您確認後才動手。**請先看下面三個範例，再回答文末的 6 個問題。**
+**目前是暫定版。** 部分正常句是由網路資料與 AI 整理的，不是您的原文，所以上線前請您逐句看過。
 
-- 固定的正常句都取自您的報告，沒有改寫。各格式寫法不同時，先選了其中一句，您可以換。
 - 段落順序依您先前的回覆：心 → 肺 → 縱隔 → 骨 → 其它。
-- 範例是手工排的示意，病灶內容是虛構的。
+- 下面三個範例由系統實際產生，病灶內容是虛構的。
+- 沒有輸入的部位會自動印正常句。**「沒輸入」不一定代表您看過，貼上前請確認。**
 
 ---
 
-## 範例一：全部正常
+## 範例一：無顯影劑，沒有輸入任何異常
 
 ```
 Clinical Information:
@@ -22,127 +22,125 @@ Axial imaging of the chest was obtained without contrast.
 Findings:
 
 Heart:
-The heart is normal in size. No pericardial effusion.
+The heart is normal in size. No pericardial effusion or nodularity.
 
 Lungs:
-The lungs are clear with no evidence of nodules, masses, or consolidation in either lung.
+No suspicious pulmonary nodule or mass. No consolidation.
+
+Airway:
+The trachea and main bronchi are patent.
 
 Pleura:
-No pleural effusion or thickening.
+No pleural effusion, thickening or nodularity.
 
-Mediastinum:
-No evidence of pathological enlargement or lymphadenopathy.
+Lymph Nodes:
+No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.
 
 Vessels:
 unremarkable.
 
-Bones & Soft Tissue:
-No significant osseous lesions or soft tissue masses.
+Chest Wall:
+No chest wall invasion or rib destruction.
+
+Bones:
+No suspicious lytic or sclerotic osseous lesion.
 
 Impression:
-（待您提供，見問題 3）
 ```
 
-- **Clinical Information 一律留空**，由您填寫，系統不再帶入預設句子。
+- **Clinical Information** 留空由您填寫，也可以在畫面上先輸入。
+- **Impression** 目前留空並提醒，見問題 2。
 
-## 範例二：GGO 追蹤
+## 範例二：有顯影劑
+
+其他段落都和範例一相同，只有這兩段不同：
+
+```
+Technique:
+CT of the chest with IV contrast.
+
+Vessels:
+The great vessels are patent, without filling defect or encasement.
+```
+
+## 範例三：有顯影劑，多項異常
 
 ```
 Clinical Information:
 
 
 Technique:
-Axial imaging of the chest was obtained without contrast.
+CT of the chest with IV contrast.
 
-Comparison: CT chest dated 2023/12/18
+Comparison:
+CT chest dated 2023/12/18
 
 Findings:
 
 Heart:
-The heart is normal in size. No pericardial effusion.
+The heart is normal in size. No pericardial effusion or nodularity.
 
 Lungs:
 Left Upper Lobe:
 A ground-glass opacity (GGO) measuring 4 mm is noted in the LUL. There has been no change in the size or appearance of this GGO compared to the previous CT scan performed in 2023/12/18. This stability suggests a benign etiology, though continued monitoring is advised.
-No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields.
-
-Pleura:
-No pleural effusion or thickening.
-
-Mediastinum:
-No evidence of pathological enlargement or lymphadenopathy.
-
-Vessels:
-unremarkable.
-
-Bones & Soft Tissue:
-No significant osseous lesions or soft tissue masses.
-
-Impression:
-Stable GGO measuring 4 mm in the LUL with no change since the previous CT scan in 2023/12/18.
-```
-
-- 肺有異常時，依肺葉列出，最後改用「No additional nodules…」描述其餘的肺，不印「The lungs are clear…」。
-- 有輸入比較日期才印 Comparison。
-
-## 範例三：術後追蹤，有多項異常
-
-```
-Clinical Information:
-
-
-Technique:
-Axial imaging of the chest was obtained without contrast.
-
-Comparison: CT chest dated 2023/12/18
-
-Findings:
-
-Heart:
-The heart is normal in size. No pericardial effusion.
-
-Lungs:
 Right Upper Lobe:
 There is focal interlobular thickening over the right upper lobe. Adjacent to this area, surgical stitches are visualized, consistent with previous operative intervention.
-Right Middle Lobe:
-a dense nodule in RML size 3.5mm
-No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields.
+
+Airway:
+The trachea and main bronchi are patent.
 
 Pleura:
-No pleural effusion or thickening.
+No pleural effusion, thickening or nodularity.
 
-Mediastinum:
-No evidence of pathological enlargement or lymphadenopathy.
+Lymph Nodes:
+No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.
 
 Vessels:
-Atherosclerotic plaques present in the coronary arteries.
+The great vessels are patent, without filling defect or encasement.
 
-Bones & Soft Tissue:
-No significant osseous lesions or soft tissue masses.
+Chest Wall:
+No chest wall invasion or rib destruction.
 
-Others:
-internal fixation plate over left clavicle.
+Bones:
+No suspicious lytic or sclerotic osseous lesion.
 
 Impression:
-1. Focal interlobular thickening with adjacent surgical stitches in the right upper lobe, consistent with post-operative changes. This appears stable when compared to the prior study from 2023/12/18
-2. a dense nodule in RML size 3.5mm
-3. Atherosclerotic plaques present in the coronary arteries.
+1. Stable GGO measuring 4 mm in the LUL with no change since the previous CT scan in 2023/12/18.
+2. Focal interlobular thickening with adjacent surgical stitches in the right upper lobe, consistent with post-operative changes. This appears stable when compared to the prior study from 2023/12/18.
 
 Recommendation:
 Continue clinical follow-up. Another imaging study may be warranted in 3 months.
 ```
 
-- Others 和 Recommendation 有輸入才印。
+- 肺有異常時依肺葉列出，不印肺的正常句，也不會自動說「其餘正常」。
+- 有輸入比較日期才印 Comparison；Others 和 Recommendation 有輸入才印。
 
 ---
 
 ## 請醫師確認
 
-1. **可以把 A–E 統一成這一種格式嗎？** 如果某類報告一定要保留原本的寫法，請告訴我們是哪一類。
-2. **各段的正常句可以嗎？** 要換哪一句，直接寫上您要的句子即可。請特別看 Pleura：這句沒有提到氣胸（pneumothorax），您在部分報告裡有寫。
-3. **全部正常時，Impression 要寫什麼？** 您的報告裡只有癌症追蹤的句子，沒有通用的寫法。
-4. **癌症追蹤的專用句要怎麼處理？** 我們建議由您勾選才印，不自動帶入：
+1. **下面這些正常句可以用嗎？** 要改的話，直接寫上您要的句子。標 ★ 的不是您的原文。
+
+   | 段落 | 句子 |
+   | --- | --- |
+   | Technique（有顯影劑）★ | `CT of the chest with IV contrast.` |
+   | Heart | `The heart is normal in size.` |
+   | Heart ★ | `No pericardial effusion or nodularity.` |
+   | Lungs ★ | `No suspicious pulmonary nodule or mass. No consolidation.` |
+   | Airway ★ | `The trachea and main bronchi are patent.` |
+   | Pleura ★ | `No pleural effusion, thickening or nodularity.` |
+   | Lymph Nodes ★ | `No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.` |
+   | Vessels（無顯影劑） | `unremarkable.` |
+   | Vessels（有顯影劑）★ | `The great vessels are patent, without filling defect or encasement.` |
+   | Chest Wall ★ | `No chest wall invasion or rib destruction.` |
+   | Bones ★ | `No suspicious lytic or sclerotic osseous lesion.` |
+
+   請特別看三點：無顯影劑時，肺門（hilar）淋巴結這樣寫可以嗎？每份報告都要提到鎖骨上（supraclavicular）和腋下（axillary）淋巴結嗎？要不要加上沒有氣胸（pneumothorax）？
+
+2. **全部正常時，Impression 要寫什麼？** 您的報告裡只有癌症追蹤的句子，沒有通用的寫法。
+3. **癌症追蹤的專用句要怎麼處理？** 我們建議由您勾選才印，目前不會印：
    - `No evidence of pulmonary metastases in a patient with a history of … status post-surgical resection.`
    - `There are no lytic or sclerotic lesions suggestive of osseous metastases.`
-5. **肺有異常時，要不要自動加上「No additional nodules, masses, or significant parenchymal changes…」？** 兩肺有瀰漫性病變時，這句可能不適用。
-6. **標題與編號：** 範例用 `Findings:`、不加編號。您要改成 `FINDINGS:`，或加上 `1.`、`2.` 嗎？
+4. **肺有異常時，要不要自動加上這句？** 目前不會加。兩肺有瀰漫性病變時，這句可能不適用。
+   - `No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields.`
+5. **標題與編號：** 目前用 `Findings:`、不加編號。您要改成 `FINDINGS:`，或加上 `1.`、`2.` 嗎？

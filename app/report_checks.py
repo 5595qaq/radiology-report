@@ -253,6 +253,20 @@ _ORGANS = [
      re.compile(r"\bosteoblastic\b|\bosteolytic\b|\blytic\s+lesions?|\bsclerotic\s+(?:lesions?|changes?)"
                 r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)", _I),
      re.compile(r"\b(?:osseous|bone|bony)\b|\bfractures?\b", _I), None),
+    # 以下四項配合統一格式（config/formats/U.yaml）的正常句
+    ("肺部", re.compile(r"(?=.*\b(?:lungs?|pulmonary|lobes?)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
+                      r"|infiltrat\w*|ggos?|emphysema\w*|fibrosis|cavit\w*|metasta\w*)\b", _I),
+     re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I), None),
+    ("肋膜增厚或結節", re.compile(r"\bpleural\s+(?:thickening|nodul\w*|plaques?|mass(?:es)?)", _I),
+     re.compile(r"\bpleural\b.*\b(?:thickening|nodularity)", _I), None),
+    ("氣道", re.compile(r"\bendobronchial\b|\bendotracheal\s+(?:lesion|mass|nodule)\w*"
+                      r"|\b(?:trachea\w*|bronch(?:us|i|ial))\s+(?:[\w-]+\s+){0,2}(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)", _I),
+     re.compile(r"(?!)"), re.compile(r"\btrachea\b.*\bpatent\b", _I)),
+    ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
+                      r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
+     re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$|\bgreat\s+vessels\s+are\s+patent\b", _I)),
+    ("胸壁", re.compile(r"\bchest\s+wall\s+(?:invasion|mass\w*|lesion\w*|tumou?r\w*)|\brib\s+(?:destruction|erosion|fracture)\w*", _I),
+     re.compile(r"\bchest\s+wall\s+invasion|\brib\s+destruction", _I), None),
     # 只算「和之前比較」的寫法；increased markings、decreased volume 這類描述不算
     ("新的或有變化",
      re.compile(rf"\bnew(?:ly)?\b|\bprogress(?:ion|ed)\b|\b(?:increas|decreas)\w*\s+(?:in\s+)?size\b"

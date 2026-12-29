@@ -202,31 +202,31 @@ def test_report_apply_rechecks_copy():
     assert "updateCopy()" in set_report
 
 
-def test_report_format_picker_and_help_always_visible():
-    """格式用名稱選（A–E 看不出是哪一種）；關鍵字寫法一直看得到（不只放在 placeholder，打字就消失）。"""
+def test_report_has_no_format_picker_and_help_always_visible():
+    """統一格式：不用選格式，沒寫「格式:」就用 U；關鍵字寫法一直看得到（不只放在 placeholder，打字就消失）。"""
     html = client.get("/").text
-    assert 'id="format-picker"' in html
+    assert "format-picker" not in html and "格式: A" not in html
     assert 'id="keyword-help"' in html and 'id="insert-example"' in html
     code = report_js()
-    assert "function pickFormat(" in code and "function syncPicker(" in code
+    assert 'const UNIFIED = "U"' in code and "return UNIFIED" in code
+    assert "pickFormat" not in code and "format-options" not in code
 
 
-def test_report_pick_format_rewrites_existing_format_line():
-    """點選格式時改寫已有的「格式:」那一行，沒有才加在最前面（不會出現兩行格式）。"""
+def test_report_contrast_choice_has_no_default():
+    """顯影劑由醫師點選：只有醫師選過的值才勾選。"""
     code = report_js()
-    pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
-    assert "FORMAT_LINE" in pick and "replace(FORMAT_LINE" in pick
+    choices = code[code.index("function renderChoices("):code.index("// ---------- 格式選擇與關鍵字寫法")]
+    assert "input.checked = fieldValues[f.name] === c.value" in choices
 
 
-def test_report_picker_review_fixes():
-    """code review：清除後同步格式選項；不搶焦點（鍵盤切換）；刪掉多出來的格式行；與後端一樣只看同一行；載入失敗停用範例。"""
+def test_report_clear_restores_fields_and_help():
+    """清除後，統一格式的欄位要清空並再次出現；與後端一樣只看同一行；載入失敗停用範例。"""
     code = report_js()
     clear = code[code.index("function clearAll()"):code.index("async function init()")]
-    assert "syncPicker()" in clear
-    pick = code[code.index("function pickFormat("):code.index("function syncPicker(")]
-    assert ".focus()" not in pick and "FORMAT_LINES" in pick
+    assert clear.index("replaceChildren()") < clear.index("renderFields()") and "syncHelp()" in clear
     assert "[ \\t]*([A-Ea-e])" in code
     assert 'el("insert-example").disabled = true' in code
+
 
 def test_lung_form_text_inputs():
     """Imaging Protocol、Location Other、6. Other findings 都有輸入欄位，讀取與帶入（修訂分期）都包含。"""

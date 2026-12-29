@@ -42,7 +42,7 @@ def test_api_options_formats_fields_and_lobes():
     """畫面用：格式名稱（取自設定檔）、要另外填的欄位、範例、常見句型寫法、肺葉縮寫。"""
     from app.formats import FORMATS
     body = client.get("/api/report/options").json()
-    assert [f["id"] for f in body["formats"]] == ["A", "B", "C", "D", "E"]
+    assert [f["id"] for f in body["formats"]] == ["A", "B", "C", "D", "E", "U"]
     for f in body["formats"]:
         assert f["name"] == FORMATS[f["id"]].name
         assert f["example"]
@@ -345,6 +345,8 @@ def test_every_field_has_example_and_usage():
         for field in f["fields"]:
             if field["name"] == "clinical_info":   # 留給醫師填，不放範例；可以寫多行
                 assert field["example"] is None and field["multiline"] is True
+            elif field["choices"]:                # 點選的欄位（顯影劑）
+                assert field["example"] is None
             else:
                 assert field["example"] and field["multiline"] is False
             assert field["usage"], field["name"]
@@ -367,7 +369,8 @@ def test_usage_is_config_sentence_with_example_filled_in():
     usages = {f["id"]: x["usage"] for f in body["formats"] for x in f["fields"] if x["name"] == "clinical_info"}
     assert usages == {"A": ["印在報告最上面「Clinical Information:」的下一行"],
                       "B": ["印在報告最上面「Clinic information:」的下一行"],
-                      "D": ["印在報告最上面「CLINICAL INFORMATION:」的下一行"]}
+                      "D": ["印在報告最上面「CLINICAL INFORMATION:」的下一行"],
+                      "U": ["印在報告最上面「Clinical Information:」的下一行"]}
 
 
 def test_field_examples_compose_into_report_verbatim():

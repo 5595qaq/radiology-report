@@ -19,7 +19,7 @@
   let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
   let formatInfo = {};        // 格式 → {id, name, example, phrases}（/api/report/options）
   const FORMAT_LINE = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/m;
-  const FORMAT_LINES = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/gm;
+  const UNIFIED = "U";         // 沒寫「格式:」時的統一格式（後端 app/keywords.py 的 UNIFIED）
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
   let lastKeywords = null;    // 上一份草稿的關鍵字
   const freshFields = new Set();   // 關鍵字改過之後才填的欄位（屬於下一份草稿）
@@ -67,6 +67,7 @@
     // 與後端相同：全形英數與全形空白先轉半形（格式：Ａ → 格式:A），只看同一行
     const half = text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
       .replace(/\u3000/g, " ");
+    if (!/^[ \t]*格式[ \t]*[:：]/m.test(half)) return UNIFIED;
     const m = half.match(/^[ \t]*格式[ \t]*[:：][ \t]*([A-Ea-e])[ \t]*$/m);
     return m ? m[1].toUpperCase() : null;
   }
@@ -76,9 +77,10 @@
   function renderFields() {
     const fields = formatFields[formatOf(el("keywords").value)] || [];
     const box = el("report-fields");
-    const current = [...box.querySelectorAll("input, textarea")].map((i) => i.name).join(",");
+    const current = [...new Set([...box.querySelectorAll("input, textarea")].map((i) => i.name))].join(",");
     if (current === fields.map((f) => f.name).join(",")) return;
     box.replaceChildren(...fields.map((f) => {
+      if (f.choices.length) return renderChoices(f);
       const label = document.createElement("label");
       const input = document.createElement(f.multiline ? "textarea" : "input");
       if (f.multiline) input.rows = 2;
@@ -105,48 +107,38 @@
     }));
   }
 
+  function renderChoices(f) {
+    const set = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = f.label;
+    set.append(legend, ...f.choices.map((c) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = f.name;
+      input.value = c.value;
+      input.checked = fieldValues[f.name] === c.value;
+      label.append(input, ` ${c.label}`);
+      return label;
+    }));
+    return set;
+  }
+
   // ---------- 格式選擇與關鍵字寫法 ----------
 
   function renderOptions(options) {
     formatInfo = {};
     formatFields = {};
-    const box = el("format-options");
-    box.replaceChildren(...options.formats.map((f) => {
+    for (const f of options.formats) {
       formatInfo[f.id] = f;
       formatFields[f.id] = f.fields;
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.name = "report-format";
-      input.value = f.id;
-      const id = document.createElement("b");
-      id.textContent = f.id;
-      label.append(input, " ", id, ` ${f.name}`);
-      return label;
-    }));
+    }
     el("lobe-list").textContent = options.lobes.map((l) => `${l.abbr}（${l.name}）`).join("、");
   }
 
-  function pickFormat(id) {
-    // 已有「格式:」那一行就改寫（多出來的格式行一併刪掉），沒有才加在最前面，不會出現兩行格式。
-    // 不搶焦點：用鍵盤方向鍵切換格式時，每一步都會觸發 change
-    const text = el("keywords").value;
-    if (FORMAT_LINE.test(text)) {
-      let first = true;
-      el("keywords").value = text.replace(FORMAT_LINES, () => (first ? (first = false, `格式: ${id}`) : "\u0000"))
-        .replace(/\u0000(\r?\n)?/g, "");
-    } else {
-      el("keywords").value = `格式: ${id}\n${text}`;
-    }
-    onKeywordsInput();
-  }
-
-  function syncPicker() {
-    // 醫師直接打「格式:」也同步勾選；沒有或寫錯時全部不勾
+  function syncHelp() {
+    // 句型說明依格式不同（醫師直接打「格式: C」仍可用舊格式）
     const format = formatOf(el("keywords").value);
-    for (const input of document.querySelectorAll('input[name="report-format"]')) {
-      input.checked = input.value === format;
-    }
     const info = formatInfo[format];
     const phrases = info ? info.phrases : [];
     el("phrase-help").hidden = phrases.length === 0;
@@ -157,22 +149,21 @@
       li.appendChild(code);
       return li;
     }));
-    el("insert-example").textContent = info ? `插入格式 ${format} 範例` : "插入範例（格式 A）";
   }
 
   function insertExample() {
-    const format = formatOf(el("keywords").value) || "A";
+    const format = formatOf(el("keywords").value) || UNIFIED;
     const info = formatInfo[format];
     if (!info) return;
     const rest = el("keywords").value.replace(FORMAT_LINE, "").trim();
     if (rest && !window.confirm("以範例取代目前的關鍵字嗎？")) return;
-    el("keywords").value = `格式: ${format}\n${info.example}`;
+    el("keywords").value = format === UNIFIED ? info.example : `格式: ${format}\n${info.example}`;
     onKeywordsInput();
   }
 
   function onKeywordsInput() {
     renderFields();
-    syncPicker();
+    syncHelp();
     updateCopy();
     if (keywordsChanged()) setStatus("關鍵字已修改，請重新產生草稿");
   }
@@ -493,14 +484,14 @@
     el("generate").disabled = false;
     renderDraft();
     resetReport();
-    syncPicker();                      // 關鍵字清空：格式選項與句型說明一起清掉
+    renderFields();                    // 統一格式的欄位（顯影劑、Clinical Information）清空後要再出現
+    syncHelp();
   }
 
   async function init() {
     el("app-report").addEventListener("click", () => showApp("report"));
     el("app-lung").addEventListener("click", () => showApp("lung"));
     el("keywords").addEventListener("input", onKeywordsInput);
-    el("format-options").addEventListener("change", (event) => pickFormat(event.target.value));
     el("insert-example").addEventListener("click", insertExample);
     el("keywords").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -560,13 +551,13 @@
     const data = await request("/api/report/options");
     if (data.errors) {
       // 沒有格式選項：請醫師直接在關鍵字寫「格式:」，範例按鈕停用
-      showList("keyword-errors", ["無法載入報告格式，請重新整理頁面，或在關鍵字第一行直接寫「格式: A」（A–E）"]);
+      showList("keyword-errors", ["無法載入報告格式，請重新整理頁面，或稍後再試"]);
       el("insert-example").disabled = true;
       return;
     }
     renderOptions(data);
     renderFields();
-    syncPicker();
+    syncHelp();
   }
 
   init();

@@ -30,10 +30,13 @@ OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待�
 
 # 關鍵字輸入格式沒有涵蓋、要另外填的欄位（spec 待確認：這些欄位的寫法）。依畫面顯示順序。
 FIELD_LABELS = {
+    "contrast": "顯影劑（必選）",
     "clinical_info": "Clinical Information（選填）",
     "primary_cancer_short": "原發癌簡稱（Impression、Recommendation 用）",
     "stable_items": "Comparison 中穩定的項目",
 }
+# 由醫師點選的欄位：(值, 畫面文字)。沒有預設值：選錯會寫錯檢查方式，所以不猜
+FIELD_CHOICES = {"contrast": (("without", "無顯影劑（non-contrast）"), ("with", "有顯影劑（contrast）"))}
 _MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
 # 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {
@@ -53,6 +56,8 @@ FORMAT_EXAMPLES = {
     "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
     "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification\n"
          "other: internal fixation plate, L clavicle",
+    "U": "CMP: 2023/12/18\nLUL: GGO 4 mm, stable\nRUL: post-op thickening + stitches, stable\n"
+         "other: internal fixation plate, L clavicle\nrec: f/u 3m",
 }
 
 # 由關鍵字帶入的欄位：CMP → cmp_date；rec 的追蹤月數 → months
@@ -111,6 +116,9 @@ def _usage(fmt: Format, name: str) -> list[str]:
         places.append(fmt.recommendation)
     examples = {**FIELD_EXAMPLES, **_KEYWORD_EXAMPLES}
     out = []
+    if name == "contrast":
+        by = [(x.title, x.by_contrast) for x in (*fmt.headers, *fmt.sections) if x.by_contrast]
+        return [f"會改變這幾段的內容：{'、'.join(title for title, _ in by)}"]
     for title, text in places:
         if f"{{{name}}}" not in text:
             continue
@@ -128,6 +136,7 @@ def options() -> dict:
         "formats": [{"id": f, "name": FORMATS[f].name,
                      "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES.get(n),
                                  "multiline": n in _MULTILINE_FIELDS,
+                                 "choices": [{"value": v, "label": t} for v, t in FIELD_CHOICES.get(n, ())],
                                  "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],
@@ -162,6 +171,11 @@ def _line(p: DraftParagraph) -> str:
     return text
 
 
+def _with_lobe(p: DraftParagraph) -> str:
+    text = p.text.strip()
+    return f"{p.title}:\n{text}" if p.kind == "lobe" and p.title else text
+
+
 def compose(req: ComposeRequest) -> ReportResult:
     parsed = parse_keywords(req.keywords)
     if parsed.errors:
@@ -172,7 +186,7 @@ def compose(req: ComposeRequest) -> ReportResult:
 
     fields = {k: v.strip() for k, v in req.fields.items() if v.strip()}
     if set(req.fields) - set(input_fields(fmt.id)):
-        errors.append(f"格式 {fmt.id} 沒有這個欄位")
+        errors.append(f"{fmt.label} 沒有這個欄位")
     if parsed.cmp_date and "cmp_date" in fmt.placeholders:
         fields["cmp_date"] = parsed.cmp_date
         if "stable_items" in fmt.placeholders and "stable_items" not in fields:
@@ -202,13 +216,16 @@ def compose(req: ComposeRequest) -> ReportResult:
                 paragraphs.append(Paragraph(title=OTHERS_TITLE, text="\n".join(p.text.strip() for p in items),
                                             group=group))
             elif place == "section":
-                sections[key] = "\n".join(_line(p) for p in items)
-                normal = next(s.normal for s in fmt.sections if s.key == key)
-                if normal:
-                    warnings.append(f"格式 {fmt.id} 的異常寫進「{next(s.title for s in fmt.sections if s.key == key)}」，"
+                section = next(s for s in fmt.sections if s.key == key)
+                sections[key] = "\n".join(_with_lobe(p) if section.lobe_headings else _line(p) for p in items)
+                if section.normal:
+                    warnings.append(f"{fmt.label} 的異常寫進「{section.title}」，"
                                     "未印該段的正常句，請確認其餘正常的部分")
             else:
-                errors.append(f"格式 {fmt.id} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+                errors.append(f"{fmt.label} 沒有放 other: 的段落，請改用格式 E 或改寫進其他段落")
+
+    if fmt.id == "U" and not entered:
+        warnings.append("沒有輸入任何異常，各部位都印正常句，請確認")
 
     # ---------- Impression 與 Recommendation ----------
     impression = [i for i in req.impression if i.strip()]
@@ -221,7 +238,7 @@ def compose(req: ComposeRequest) -> ReportResult:
     if rec:
         if fmt.recommendation is None:
             impression.append(rec)
-            warnings.append(f"格式 {fmt.id} 沒有 Recommendation 段落，rec 已放在 Impression 最後一條，請確認寫法")
+            warnings.append(f"{fmt.label} 沒有 Recommendation 段落，rec 已放在 Impression 最後一條，請確認寫法")
         elif "months" in fmt.placeholders and parsed.rec_months and _FOLLOWUP_ONLY.fullmatch(rec):
             fields["months"] = parsed.rec_months
         else:

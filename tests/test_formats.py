@@ -36,7 +36,7 @@ def ok(**kwargs) -> str:
 # ---------- 設定檔載入 ----------
 
 def test_all_formats_load():
-    assert sorted(FORMATS) == ["A", "B", "C", "D", "E"]
+    assert sorted(FORMATS) == ["A", "B", "C", "D", "E", "U"]
     for fmt in FORMATS:
         assert FORMATS[fmt].name == _yaml(fmt)["name"]
 

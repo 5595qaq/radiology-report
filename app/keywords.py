@@ -1,7 +1,7 @@
 """關鍵字解析（docs/spec.md「關鍵字輸入格式」）。只用規則，不交給 LLM。
 
 一行一項，「名稱: 內容」（半形或全形冒號，名稱不分大小寫）：
-    格式: A                 A–E
+    格式: A                 A–E（舊格式）；沒寫這一行就用統一格式（U）
     CMP: 2023/12/18         比較的舊片日期，輸出統一為 YYYY/MM/DD
     RUL: ...                異常所在肺葉（縮寫見 config/checks.yaml 的 lobes；可寫多個，如 RML/RLL）
     other: ...              肺以外的發現（可多行）
@@ -25,7 +25,8 @@ import yaml
 
 CHECKS_PATH = Path(__file__).resolve().parent.parent / "config" / "checks.yaml"
 LOBES: dict[str, str] = {k.lower(): k for k in yaml.safe_load(CHECKS_PATH.read_text(encoding="utf-8"))["lobes"]}
-FORMATS = ("A", "B", "C", "D", "E")
+FORMATS = ("A", "B", "C", "D", "E")   # 可以在「格式:」寫的舊格式
+UNIFIED = "U"                         # 沒寫「格式:」時的統一格式
 _LABELS = {"格式": "格式", "cmp": "CMP", "rec": "rec"}
 
 _LINE = re.compile(r"\s*([^:：]+?)\s*[:：]\s*(.*?)\s*$")
@@ -146,7 +147,7 @@ def parse_keywords(text: str) -> ParsedKeywords:
             errors.append(f"第 {n} 行：{_UNKNOWN}")
 
     if "格式" not in seen:
-        errors.append("請填格式（格式: A–E）")
+        values["format"] = UNIFIED
 
     rec = values.get("rec")
     months = _MONTHS.search(rec) if rec else None
