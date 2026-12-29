@@ -56,7 +56,10 @@ _SECTIONS = [  # 依序比對；一行可屬多個部位
 ]
 _NECK = re.compile(r"\bthyroid\w*", _I)                     # 沒有對應段落，直接放 Others，不必提醒
 
-_LUNG_SURGERY = re.compile(r"\bVATS\b|\bthoracotom\w*|\bwedge\s+resect\w*|\blobectom\w*|\bsegmentectom\w*|\bpneumonectom\w*", _I)
+# 單寫 wedge 也是楔形切除（s/p RUL wedge）；wedge deformity、T12 wedge 是脊椎，wedge-shaped 是形狀
+_WEDGE = (r"\bwedge\s+(?:resect|excis|biops)\w*|(?<!\b[CTL][0-9]\s)(?<!\b[CTL][0-9]{2}\s)\bwedge"
+          r"(?=\s*(?:$|[,;.)/&+]|(?:and|in|on|for|with|x|of|at)\b|[0-9]))(?!\s+(?:of|at|in)\s+(?:the\s+)?(?:[CTL][0-9]|vertebra|spin|thoracic|lumbar))")
+_LUNG_SURGERY = re.compile(_WEDGE + r"|\bVATS\b|\bthoracotom\w*|\blobectom\w*|\bsegmentectom\w*|\bpneumonectom\w*", _I)
 _SURGERY = re.compile(_LUNG_SURGERY.pattern + r"|\bresect\w*|\bsurg\w*|\boperat\w*|\bop\b|\bstitch\w*|\bsutur\w*|\bstaple\w*", _I)
 _AFTER = re.compile(r"\b(?:s/p|status[- ]post|post|after|following)\s+", _I)
 # 切除與否有兩種意思的只有局部病灶；支氣管擴張這類不會問
@@ -624,7 +627,7 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     for n, key, segment in positives:
         others = (s for m, k, s in positives if m == n and k != key)
         pieces += _pieces(n, key, segment, answers, questions, notes,
-                          only_surgery=not any(_SURGERY.search(s) or re.search(r"\bwedge\b", s, _I) for s in others))
+                          only_surgery=not any(_SURGERY.search(s) for s in others))
 
     compared = next((n for n, text in sorted([*strict_parts, *((p.line, p.text) for p in pieces)]) if _COMPARISON.search(text)), None)
     if cmp_date is None and (compared or found.bad_date):
@@ -817,7 +820,7 @@ def _pieces(n: int, key: str, segment: str, answers, questions, notes, only_surg
 
 
 # 明確的部分切除；只寫 resection 可能是整葉切除
-_SUBLOBAR = re.compile(r"\bwedge\s+resections?\b|\bsegmentectom(?:y|ies)\b|\bsegmental\s+resections?\b", _I)
+_SUBLOBAR = re.compile(r"\bwedge(?:\s+resections?)?\b|\bsegmentectom(?:y|ies)\b|\bsegmental\s+resections?\b", _I)
 # 去掉部分切除之後還有別的字（no recurrence in RLL、for RLL cancer、lobectomy），肺葉就不一定都是手術部位
 _SURGERY_FILLER = re.compile(r"\b(?:s/p|status|post|after|following|prior|previous|VATS|R[UML]L|L[UL]L|lingula\w*|right|left|rt|lt|upper|middle|lower"
                              r"|lobes?|of|in|the|and|with|on)\b", _I)
@@ -838,8 +841,8 @@ def _place_surgery(n: int, key: str, text: str, answers, questions, notes) -> _P
 
 
 def _surgery_lobes(surgery: str, side: str) -> tuple[str, ...]:
-    """病灶可能還在的手術部位（同一側的肺葉）。整段都看得懂、而且是部分切除才提供；整葉切除後病灶不會還在那裡。"""
-    if not _SUBLOBAR.search(surgery) or re.search(r"[^\W\d_]", _SURGERY_FILLER.sub(" ", _SUBLOBAR.sub(" ", surgery))):
+    """病灶可能還在的手術部位（同一側的肺葉）。整段都看得懂、而且只有一個部分切除才提供；整葉切除後病灶不會還在那裡。"""
+    if len(_SUBLOBAR.findall(surgery)) != 1 or re.search(r"[^\W\d_]", _SURGERY_FILLER.sub(" ", _SUBLOBAR.sub(" ", surgery))):
         return ()
     lobes = _lobes(surgery)
     return lobes if all(side_of(a) == side.lower() for a in lobes) else ()
