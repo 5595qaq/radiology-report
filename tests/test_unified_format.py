@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.compose import FORMAT_EXAMPLES, ComposeRequest, compose, input_fields
 from app.formats import FORMATS
 from app.keywords import parse_keywords
+from app.loose import interpret
 from app.main import app
 from app.report_checks import check_report
 from app.sentences import assemble, plan_sentences
@@ -19,12 +20,12 @@ client = TestClient(app)
 
 def draft(keywords: str, fields=None, impression=None, contrast="without"):
     """不經 LLM 的完整流程：關鍵字 → 草稿 → 組合。"""
-    parsed = parse_keywords(keywords)
+    parsed = interpret(keywords).parsed
     assert parsed.errors == (), parsed.errors
     d = assemble(plan_sentences(parsed), None)
     return compose(ComposeRequest(
         keywords=keywords, fields={**(fields or {}), **({"contrast": contrast} if contrast else {})},
-        paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source,
+        paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source, "section": p.section,
                      "text": " ".join(s.text for s in p.sentences)} for p in d.paragraphs],
         impression=impression if impression is not None else [i.text for i in d.impression],
         recommendation=d.recommendation))

@@ -142,15 +142,15 @@ def test_report_lost_draft_cannot_be_copied():
 def test_report_generate_guarded_while_running():
     """產生中按 Ctrl+Enter 不可重複送出（每次都會佔用共用的 LLM 佇列）。"""
     code = report_js()
-    gen = code[code.index("async function generate()"):code.index("async function poll(")]
-    assert 'if (el("generate").disabled) return' in gen
+    gen = code[code.index("async function generate("):code.index("async function poll(")]
+    assert 'if (el("generate").disabled && !answered) return' in gen
 
 
 def test_report_listeners_before_fields_fetch():
     """欄位清單還沒載入時，輸入與按鈕也要能用。"""
     code = report_js()
     init = code[code.index("async function init()"):]
-    assert init.index('addEventListener("click", generate)') < init.index('request("/api/report/options")')
+    assert init.index('addEventListener("click", () => generate())') < init.index('request("/api/report/options")')
 
 
 def test_report_clear_confirms_when_edited():
@@ -215,8 +215,19 @@ def test_report_has_no_format_picker_and_help_always_visible():
 def test_report_contrast_choice_has_no_default():
     """顯影劑由醫師點選：只有醫師選過的值才勾選。"""
     code = report_js()
-    choices = code[code.index("function renderChoices("):code.index("// ---------- 格式選擇與關鍵字寫法")]
-    assert "input.checked = fieldValues[f.name] === c.value" in choices
+    choices = code[code.index("function renderQuestion("):code.index("async function answer(")]
+    assert 'option("radio", c.value, c.label, q.value === c.value)' in choices
+
+
+def test_report_forgets_answers_for_next_report():
+    """換下一份時清掉答案與顯影劑、檢查目的，重新提問，避免用到上一位病人的。"""
+    code = report_js()
+    forget = code[code.index("function forgetAnswers("):code.index("function isNextReport(")]
+    assert "delete answers[id]" in forget and "f.asked" in forget
+    gen = code[code.index("async function generate("):code.index("async function poll(")]
+    assert "if (!answered && isNextReport(keywords)) forgetAnswers();" in gen
+    clear = code[code.index("function clearAll()"):code.index("async function init()")]
+    assert "forgetAnswers()" in clear
 
 
 def test_report_clear_restores_fields_and_help():
@@ -286,7 +297,7 @@ def test_report_field_edit_blocks_copy_until_recomposed():
 def test_report_warns_when_fields_carried_over_to_new_draft():
     """code review：換關鍵字重新產生時，欄位沿用上一份的內容要提醒，避免帶入上一位病人的病史。"""
     code = report_js()
-    gen = code[code.index("async function generate()"):code.index("async function poll(")]
+    gen = code[code.index("async function generate("):code.index("async function poll(")]
     assert "markCarried(keywords)" in gen
     compose = code[code.index("async function compose()"):code.index("function setReport(")]
     assert "carriedWarnings(format)" in compose
@@ -294,4 +305,6 @@ def test_report_warns_when_fields_carried_over_to_new_draft():
     assert "carried.clear()" in clear and "lastKeywords = null" in clear
     # 全部正常時關鍵字都是空的，兩位病人的關鍵字相同也要提醒；複製過也算換下一份
     mark = code[code.index("function markCarried("):code.index("function carriedWarnings(")]
-    assert "copied" in mark and "!keywords.trim()" in mark
+    assert "isNextReport(keywords)" in mark
+    rule = code[code.index("function isNextReport("):code.index("function markCarried(")]
+    assert "copied" in rule and "!keywords.trim()" in rule

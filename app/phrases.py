@@ -90,6 +90,11 @@ def apply_phrases(parsed: ParsedKeywords) -> PhraseResult:
     return PhraseResult(tuple(matched), tuple(unmatched), tail, tail is not None)
 
 
+def is_phrase_item(text: str) -> bool:
+    """這一項加上 stable 就能套用統一格式的句型。"""
+    return bool(_GGO.fullmatch(text) or _POST_OP_BOTH.fullmatch(text))
+
+
 def _match(fmt: str, finding: LobeFinding, cmp_date: str | None) -> tuple[str, str, str] | None:
     if len(finding.lobes) != 1 or cmp_date is None or finding.prev_sizes:
         return None

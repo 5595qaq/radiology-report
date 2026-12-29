@@ -25,6 +25,8 @@
   const freshFields = new Set();   // 關鍵字改過之後才填的欄位（屬於下一份草稿）
   let copied = false;         // 目前這份已複製：之後填的欄位算下一份
   const carried = new Set();       // 沿用上一份草稿內容、醫師還沒改過的欄位
+  const answers = {};         // 補充問題的答案（問題 id → 值；skip 表示略過），每次和關鍵字一起送出
+  let questions = [];         // 目前要問的補充問題（後端 app/loose.py 決定）
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
   let pollTimer = null;
@@ -76,12 +78,11 @@
   // ---------- 格式欄位 ----------
 
   function renderFields() {
-    const fields = formatFields[formatOf(el("keywords").value)] || [];
+    const fields = (formatFields[formatOf(el("keywords").value)] || []).filter((f) => !f.asked);
     const box = el("report-fields");
     const current = [...new Set([...box.querySelectorAll("input, textarea")].map((i) => i.name))].join(",");
     if (current === fields.map((f) => f.name).join(",")) return;
     box.replaceChildren(...fields.map((f) => {
-      if (f.choices.length) return renderChoices(f);
       const label = document.createElement("label");
       const input = document.createElement(f.multiline ? "textarea" : "input");
       if (f.multiline) input.rows = 2;
@@ -108,21 +109,122 @@
     }));
   }
 
-  function renderChoices(f) {
+  // ---------- 補充問題 ----------
+
+  const SKIP = "skip";
+
+  function renderQuestions() {
+    const box = el("questions");
+    box.hidden = questions.length === 0;
+    const title = document.createElement("strong");
+    title.textContent = keywordsChanged() ? "輸入已修改，請重新產生草稿後再回答" : "請補充（可以略過；答完會自動更新草稿）";
+    box.replaceChildren(title, ...questions.map(renderQuestion));
+  }
+
+  function renderQuestion(q) {
     const set = document.createElement("fieldset");
+    set.disabled = keywordsChanged();
+    if (q.value !== null && !q.error) set.className = "answered";
     const legend = document.createElement("legend");
-    legend.textContent = f.label;
-    set.append(legend, ...f.choices.map((c) => {
+    legend.textContent = q.text;
+    set.appendChild(legend);
+    if (q.lines.length && draft) {          // 直接顯示醫師寫的那幾行
+      const source = document.createElement("code");
+      const lines = draft.keywords.split(/\r\n|\r|\n/);
+      source.textContent = q.lines.map((n) => lines[n - 1]).join("\n");
+      set.appendChild(source);
+    }
+    const chosen = (q.value || "").split(",");
+    const option = (type, value, text, checked) => {
       const label = document.createElement("label");
       const input = document.createElement("input");
-      input.type = "radio";
-      input.name = f.name;
-      input.value = c.value;
-      input.checked = fieldValues[f.name] === c.value;
-      label.append(input, ` ${c.label}`);
-      return label;
-    }));
+      input.type = type;
+      input.name = `q-${q.id}`;
+      input.value = value;
+      input.checked = checked;
+      label.append(input, ` ${text}`);
+      return { label, input };
+    };
+    if (q.kind === "choice") {
+      for (const c of q.choices) {
+        const { label, input } = option("radio", c.value, c.label, q.value === c.value);
+        input.addEventListener("change", () => answer(q, c.value));
+        set.appendChild(label);
+      }
+    } else {
+      let read;
+      if (q.kind === "multi") {
+        const boxes = q.choices.map((c) => option("checkbox", c.value, c.label, chosen.includes(c.value)));
+        set.append(...boxes.map((b) => b.label));
+        read = () => boxes.filter((b) => b.input.checked).map((b) => b.input.value).join(",");
+      } else {
+        const input = document.createElement("input");
+        input.name = `q-${q.id}`;
+        input.autocomplete = "off";
+        input.placeholder = q.kind === "date" ? "YYYY/MM/DD" : "";
+        input.value = q.value && q.value !== SKIP ? q.value : "";
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && input.value.trim()) answer(q, input.value.trim());
+        });
+        set.appendChild(input);
+        read = () => input.value.trim();
+      }
+      const confirm = document.createElement("button");
+      confirm.type = "button";
+      confirm.textContent = "確定";
+      confirm.addEventListener("click", () => { if (read()) answer(q, read()); });
+      set.appendChild(confirm);
+    }
+    if (!q.required) {
+      const { label, input } = option("radio", SKIP, "略過", q.value === SKIP);
+      input.addEventListener("change", () => answer(q, SKIP));
+      set.appendChild(label);
+    }
+    if (q.error) {
+      const error = document.createElement("div");
+      error.className = "error";
+      error.textContent = q.error;
+      set.appendChild(error);
+    }
     return set;
+  }
+
+  async function answer(q, value) {
+    if (!draft || keywordsChanged()) return;
+    if (q.field) {                          // 顯影劑、檢查目的、症狀：只重新組合報告
+      fieldValues[q.id] = value;
+      composeOk = false;                    // 新結果回來前不能複製舊的內容
+      updateCopy();
+      compose();
+      const seq = draftSeq;
+      const data = await request("/api/drafts/questions", draftBody(draft.keywords));
+      if (seq !== draftSeq || !data.questions) return;
+      questions = data.questions;
+      renderQuestions();
+      return;
+    }
+    if (edited && !window.confirm("報告已修改過，回答後會重新產生並取代目前的報告，確定嗎？")) {
+      renderQuestions();
+      return;
+    }
+    edited = false;
+    answers[q.id] = value;
+    generate(true);
+  }
+
+  function draftBody(keywords) {
+    return { text: keywords, answers, fields: currentFields(formatOf(keywords)) };
+  }
+
+  // 換下一份時清掉答案與顯影劑、檢查目的，重新提問，避免用到上一位病人的
+  function forgetAnswers() {
+    for (const id of Object.keys(answers)) delete answers[id];
+    for (const f of Object.values(formatFields).flat()) if (f.asked) delete fieldValues[f.name];
+    questions = [];
+  }
+
+  function isNextReport(keywords) {
+    return keywords !== lastKeywords || !keywords.trim() || copied;
   }
 
   // ---------- 格式選擇與關鍵字寫法 ----------
@@ -166,7 +268,8 @@
     renderFields();
     syncHelp();
     updateCopy();
-    if (keywordsChanged()) setStatus("關鍵字已修改，請重新產生草稿");
+    if (keywordsChanged()) setStatus("輸入已修改，請重新產生草稿");
+    renderQuestions();
   }
 
   function currentFields(format) {
@@ -181,7 +284,7 @@
   // 換下一份時，標出沿用上一份內容的欄位（可能是上一位病人的病史）。
   // 全部正常的報告關鍵字都是空的，看不出換了病人，所以空的或已複製過也算換下一份
   function markCarried(keywords) {
-    if (lastKeywords !== null && (keywords !== lastKeywords || !keywords.trim() || copied)) {
+    if (lastKeywords !== null && isNextReport(keywords)) {
       for (const name of Object.keys(fieldValues)) if (!freshFields.has(name)) carried.add(name);
     }
     freshFields.clear();
@@ -268,11 +371,13 @@
     showList("draft-warnings", draft.result.warnings || []);
   }
 
-  async function generate() {
-    if (el("generate").disabled) return;   // 送出中（含 Ctrl+Enter）不重複送出，避免佔用共用的 LLM 佇列
+  // answered：回答補充問題後重新產生（同一份輸入，保留答案）；否則是醫師按「產生草稿」
+  async function generate(answered = false) {
+    if (el("generate").disabled && !answered) return;   // 送出中（含 Ctrl+Enter）不重複送出，避免佔用共用的 LLM 佇列
     const keywords = el("keywords").value;
     if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
     const seq = ++draftSeq;
+    if (!answered && isNextReport(keywords)) forgetAnswers();
     clearTimeout(pollTimer);
     draft = null;
     resetReport();
@@ -280,16 +385,20 @@
     showList("keyword-errors", []);
     setStatus("送出中…");
     el("generate").disabled = true;
-    const data = await request("/api/drafts", { text: keywords });
+    const data = await request("/api/drafts", draftBody(keywords));
     if (seq !== draftSeq) return;
     el("generate").disabled = false;
     if (data.errors && data.errors.length) {
       setStatus("");
       showList("keyword-errors", data.errors);
+      questions = [];
+      renderQuestions();
       return;
     }
-    markCarried(keywords);
+    if (!answered) markCarried(keywords);
     draft = { keywords, id: data.id, status: data.status, result: data.result };
+    questions = data.questions || [];
+    renderQuestions();
     setStatus(statusText(data));
     renderDraft();
     compose();
@@ -342,9 +451,10 @@
     const data = await request("/api/report/compose", {
       lung_form: attach ? readForm() : null,
       keywords: draft.keywords,
+      answers,
       fields: currentFields(format),
       paragraphs: result.paragraphs.map((p) => ({
-        kind: p.kind, title: p.title, source: p.source, text: p.sentences.map((s) => s.text).join(" "),
+        kind: p.kind, title: p.title, section: p.section, source: p.source, text: p.sentences.map((s) => s.text).join(" "),
       })),
       impression: result.impression.map((i) => i.text),
       recommendation: result.recommendation,
@@ -480,6 +590,8 @@
     fillForm({});
     schedule();                        // app.js：更新勾選表分頁的預覽
     for (const name of Object.keys(fieldValues)) delete fieldValues[name];
+    forgetAnswers();
+    renderQuestions();
     freshFields.clear();
     carried.clear();
     copied = false;
@@ -549,7 +661,7 @@
     el("mode-revise").addEventListener("click", recomposeForm);
     el("clear").addEventListener("click", recomposeForm);
     el("goto-lung").addEventListener("click", () => showApp("lung"));
-    el("generate").addEventListener("click", generate);
+    el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);
     el("report-copy").addEventListener("click", onCopy);
     showApp("report");

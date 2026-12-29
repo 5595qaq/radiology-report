@@ -1,0 +1,274 @@
+"""寬鬆輸入與補充問題（app/loose.py，docs/decisions.md 2026/12/29）。輸入皆為虛構或使用者提供的去識別化範例。"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.compose import ComposeRequest, compose, questions
+from app.loose import interpret
+from app.main import app
+from app.sentences import assemble, extract, plan_sentences, _verify
+from app.report_checks import check_report
+
+client = TestClient(app)
+EXAMPLE_1 = ("write a 30yrs experience radiologist report of non-contrast CT of chest( 80 words)\n"
+             "Stable calcified nodules in LUL.\nNo mediastinum mass\nNo Cardiomegaly\n"
+             "S/P vertebroplasty of  wedge deformity of T12,11")
+EXAMPLE_2 = ("write a 30yrs experience radiologist report of non-contrast CT of chest( 80 words)\n"
+             "Bilateral bronchiectasis and Rt lung nodules post Rt VATS RUL/RML wedge resection\nRt stitch  noted.\n"
+             "RML brochiectasis with recticular patchy\nmicronodules in  RUL, RML,\n"
+             "subcentimeter LNs in meduastinum likely reactive.")
+
+
+def draft(text, answers=None, fields=None):
+    """不經 LLM 的完整流程：異常放（展開縮寫的）原文。"""
+    answers = answers or {}
+    plan = plan_sentences(interpret(text, answers).parsed)
+    d = assemble(plan, None)
+    return compose(ComposeRequest(
+        keywords=text, answers=answers, fields=fields or {}, recommendation=d.recommendation,
+        paragraphs=[{"kind": p.kind, "title": p.title, "source": p.source, "section": p.section,
+                     "text": " ".join(s.text for s in p.sentences)} for p in d.paragraphs],
+        impression=[i.text for i in d.impression]))
+
+
+def section(text, title):
+    body = text.split(f"\r\n{title}:\r\n", 1)[1]
+    return body.split("\r\n\r\n", 1)[0].split("\r\n")
+
+
+def ids(interp, fields=None):
+    return [q["id"] for q in questions(interp, fields or {})]
+
+
+# ---------- 兩份實際輸入 ----------
+
+def test_example_1():
+    interp = interpret(EXAMPLE_1)
+    assert interp.contrast == "without" and ids(interp) == ["cmp_date"]
+    result = draft(EXAMPLE_1, {"cmp_date": "2023/12/18"})
+    assert result.errors == ()
+    text = result.text
+    assert "without contrast." in text and "CT chest dated 2023/12/18" in text
+    assert "30yrs" not in text and "80 words" not in text and "radiologist" not in text
+    assert section(text, "Lungs")[0] == "Left Upper Lobe:"
+    assert section(text, "Chest Wall and Bones") == ["Status post vertebroplasty of wedge deformity of T12, T11."]
+    assert text.count("mediastinal mass") == 1 and "ardiomegaly" not in text      # 已有正常句，不重複印
+    assert "Normal heart size." in text and "Others:" not in text
+
+
+def test_example_2_unanswered_keeps_original_and_flags():
+    interp = interpret(EXAMPLE_2)
+    assert ids(interp) == ["resected:2", "join:4", "lobe:2.1"]
+    result = draft(EXAMPLE_2)
+    assert result.errors == ()
+    lungs = section(result.text, "Lungs")
+    assert "Rt lung nodules post Rt VATS RUL/RML wedge resection." in lungs       # 看不出是否切除：照原文
+    assert lungs[0] == "Right stitch noted." or lungs[0].startswith("Right stitch")
+    assert "Bilateral bronchiectasis." in lungs and "Both Lungs:" in lungs
+    assert section(result.text, "Mediastinum and Lymph Nodes") == \
+        ["Subcentimeter lymph nodes in mediastinum likely reactive."]             # 有異常就不印該段正常句
+    assert any("是否已切除" in w for w in result.warnings) and any("同一個發現" in w for w in result.warnings)
+    assert any("meduastinum → mediastinum" in w for w in result.warnings)
+
+
+def test_example_2_answers():
+    resected = draft(EXAMPLE_2, {"resected:2": "resected"}).text
+    assert "lung nodules" not in resected and "Bilateral bronchiectasis" in resected   # 只拿掉切除的結節
+    assert "tatus post right VATS right upper lobe/right middle lobe wedge resection" in resected
+    assert "lobe:2.1" not in ids(interpret(EXAMPLE_2, {"resected:2": "resected"}))
+    present = draft(EXAMPLE_2, {"resected:2": "present", "lobe:2.1": "RLL", "join:4": "same"}).text
+    assert "Right Lower Lobe:\r\nRight lung nodules" in present.replace("right lung", "Right lung")
+    assert "reticular patchy micronodules in right upper lobe, right middle lobe" in present
+
+
+def test_skip_is_accepted_and_not_asked_again():
+    answers = {"resected:2": "skip", "join:4": "skip", "lobe:2.1": "skip"}
+    interp = interpret(EXAMPLE_2, answers)
+    assert all(q["value"] == "skip" for q in questions(interp, {}))
+    assert draft(EXAMPLE_2, answers).errors == ()
+    assert any("是否已切除" in n for n in interp.notes)      # 略過仍然提醒
+
+
+# ---------- 位置 ----------
+
+@pytest.mark.parametrize("line, title, expected", [
+    ("RUL nodule 5mm", "Lungs", "Right Upper Lobe:"),
+    ("Emphysema in both lungs", "Lungs", "Both Lungs:"),
+    ("Coronary artery calcification", "Heart and Great Vessels", "Coronary artery calcification."),
+    ("Left pleural effusion", "Pleura", "Left pleural effusion."),
+    ("Rib fracture", "Chest Wall and Bones", "Rib fracture."),
+    ("Hepatic cyst 12 mm", "Upper Abdomen", "Hepatic cyst 12 mm."),
+    ("Enlarged subcarinal LN", "Mediastinum and Lymph Nodes", "Enlarged subcarinal lymph node."),
+    ("Thyroid nodule 8 mm", "Others", "Thyroid nodule 8 mm"),
+])
+def test_placement(line, title, expected):
+    text = draft("non-contrast\n" + line).text
+    assert section(text, title)[0] == expected
+    assert [i for i in check_report(text) if "正常句" in i.message] == []      # 該段正常句已不印
+
+
+def test_unknown_line_goes_to_others_with_reminder():
+    result = draft("non-contrast\nhello world")
+    assert section(result.text, "Others") == ["hello world"]
+    assert any("第 2 行看不出是哪個部位" in w for w in result.warnings)
+    assert not any("hello" in w for w in result.warnings)      # 提醒不回填輸入內容
+
+
+@pytest.mark.parametrize("line, count", [
+    ("nodules and bronchiectasis in RUL", 1), ("nodules in RUL, RML", 1), ("Emphysema and RUL nodule", 2),
+    ("RUL GGO, LLL nodule", 2), ("coronary calcification, right pleural effusion", 2),
+    ("RUL mass, mediastinal invasion", 1), ("RUL nodule 5mm. LLL bronchiectasis", 2),
+])
+def test_one_line_with_several_findings(line, count):
+    parsed = interpret(line).parsed
+    assert len(parsed.findings) + len(parsed.other) == count
+
+
+# ---------- 否定句 ----------
+
+def test_negative_without_normal_sentence_is_added():
+    text = draft("non-contrast\nNo pneumothorax").text
+    assert section(text, "Pleura") == ["No pleural effusion, thickening or nodularity.", "No pneumothorax."]
+
+
+def test_negative_is_printed_when_section_is_abnormal():
+    text = draft("non-contrast\nsubcentimeter LNs in mediastinum\nNo mediastinum mass").text
+    assert section(text, "Mediastinum and Lymph Nodes") == \
+        ["Subcentimeter lymph nodes in mediastinum.", "No mediastinal mass."]
+
+
+@pytest.mark.parametrize("line", ["No nodule but RUL mass 3 cm", "No pleural effusion, RUL mass 3 cm"])
+def test_negative_does_not_swallow_a_finding(line):
+    parsed = interpret(line).parsed
+    assert [f.lobes for f in parsed.findings] == [("RUL",)]
+
+
+def test_only_negatives_counts_as_no_abnormality():
+    interp = interpret("non-contrast\nNo cardiomegaly\nLungs are clear")
+    assert ids(interp) == ["purpose"]
+    assert ids(interp, {"purpose": "symptom"}) == ["purpose", "symptom"]
+    text = draft("non-contrast\nNo cardiomegaly", fields={"purpose": "general"}).text
+    assert text.endswith("Impression:\r\nNo acute abnormality in the chest.")
+
+
+# ---------- 顯影劑 ----------
+
+@pytest.mark.parametrize("line, value", [
+    ("non-contrast", "without"), ("Noncontrast chest CT", "without"), ("CT of the chest without IV contrast", "without"),
+    ("with contrast", "with"), ("contrast-enhanced CT chest", "with"), ("無顯影劑", "without"), ("有顯影劑", "with"),
+    ("CT with and without contrast", None), ("RUL nodule with contrast enhancement", None),
+])
+def test_contrast_from_text(line, value):
+    interp = interpret(f"{line}\nLLL nodule")
+    assert interp.contrast == value
+    assert ("contrast" in ids(interp)) == (value is None)
+
+
+def test_contrast_is_required_and_text_wins():
+    assert draft("RUL nodule").text is None
+    assert questions(interpret("RUL nodule"), {})[0]["required"]
+    assert "with IV contrast" in draft("with contrast\nRUL nodule", fields={"contrast": "without"}).text
+
+
+# ---------- 提問條件 ----------
+
+@pytest.mark.parametrize("line, asked", [
+    ("Rt lung nodules post Rt VATS", True), ("RUL nodule s/p wedge resection", True),
+    ("LUL nodule s/p RUL lobectomy", False), ("Recurrent RUL nodule s/p wedge resection", False),
+    ("Bilateral bronchiectasis post Rt VATS", False), ("S/P RUL lobectomy", False),
+    ("S/P resection of RUL nodule", False), ("RUL nodule after chemotherapy", False),
+])
+def test_resected_question(line, asked):
+    assert any(q.id.startswith("resected") for q in interpret(line).questions) == asked
+
+
+@pytest.mark.parametrize("text, asked", [
+    ("Stable nodule in LUL", True), ("New GGO in RUL", True), ("Stable nodule in LUL\nCMP: 2023/12/18", False),
+    ("Stable nodule in LUL\ncompared with prior CT 2023/12/18", False), ("RUL nodule 5mm", False),
+    ("LUL: GGO 4 mm, stable", True),
+])
+def test_comparison_date_question(text, asked):
+    assert ("cmp_date" in [q.id for q in interpret(text).questions]) == asked
+
+
+def test_invalid_comparison_date_is_reported():
+    interp = interpret("Stable nodule in LUL", {"cmp_date": "2023/12"})
+    assert interp.parsed.cmp_date is None and interp.questions[0].error
+
+
+def test_invalid_answers_are_ignored():
+    interp = interpret(EXAMPLE_2, {"resected:2": "x", "lobe:2.1": "LUL", "nope": "y"})
+    assert {q.id: q.value for q in interp.questions} == {"resected:2": None, "join:4": None, "lobe:2.1": None}
+
+
+def test_at_most_three_open_questions():
+    text = EXAMPLE_2.split("\n", 1)[1] + "\nStable RLL nodule"
+    interp = interpret(text)
+    assert len(interp.questions) >= 4
+    assert len(ids(interp)) == 3 and ids(interp)[0] == "contrast"
+
+
+# ---------- 相容與安全 ----------
+
+def test_old_notation_still_works_and_mixes():
+    parsed = interpret("RUL: nodule 5mm\nLLL bronchiectasis\nother: thyroid nodule\nrec: f/u 3m").parsed
+    assert parsed.errors == () and [f.lobes for f in parsed.findings] == [("RUL",), ("LLL",)]
+    assert parsed.other == ("thyroid nodule",) and parsed.rec_months == "3"
+
+
+@pytest.mark.parametrize("text", ["RUM: nodule", "格式: C\nRUL nodule 5mm", "RUL:", "CMP: 2023/12"])
+def test_likely_typing_errors_are_still_errors(text):
+    assert interpret(text).parsed.errors
+
+
+def test_phrase_template_applies_to_loose_line():
+    text = draft("non-contrast\nCMP: 2023/12/18\nStable GGO 4 mm in LUL").text
+    assert "This stability suggests a benign etiology" in text
+
+
+def test_command_line_with_a_finding_is_not_dropped():
+    assert interpret("write a report of non-contrast CT with RUL nodule 5mm").parsed.findings
+
+
+def test_added_severity_words_are_flagged():
+    """qwen3:8b 實測會自己加 prominent、no acute…（2026/12/29）。"""
+    keyword = extract("RML bronchiectasis with reticular micronodules", keyword=True).finding
+    assert {"reticular", "nodule", "bronchiectasis"} <= keyword
+    for sentence in ("Prominent bronchiectasis.", "No acute abnormality.", "Multiple micronodules."):
+        assert extract(sentence).finding - keyword
+
+
+def test_dropped_finding_is_reported():
+    plan = plan_sentences(interpret("RML bronchiectasis with micronodules").parsed)
+    unit = plan.units[0]
+    output = {"findings": [{"id": unit.id, "sentences": [{"text": "Bronchiectasis in the right middle lobe.",
+                                                          "sources": [unit.items[0].id]}]}], "impression": []}
+    assert _verify(list(plan.units), output, None).uncovered == [unit.id]
+
+
+def test_unclear_item_is_not_sent_to_llm():
+    plan = plan_sentences(interpret("RUL nodule s/p wedge resection").parsed)
+    assert plan.prompt is None and plan.units[0].raw
+
+
+def test_drafts_api_returns_questions():
+    data = client.post("/api/drafts", json={"text": EXAMPLE_2}).json()
+    assert [q["id"] for q in data["questions"]] == ["resected:2", "join:4", "lobe:2.1"]
+    assert data["result"]["paragraphs"][0]["section"] == "lungs"
+    data = client.post("/api/drafts/questions", json={"text": "", "fields": {"contrast": "with"}}).json()
+    assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with"), ("purpose", None)]
+
+
+def test_very_long_input_is_fast_and_kept():
+    from time import perf_counter
+    start = perf_counter()
+    interp = interpret("mediastinal, " * 1500)
+    assert perf_counter() - start < 1
+    assert interp.parsed.places[0].raw and any("太長" in n for n in interp.notes)
+    assert client.post("/api/drafts", json={"text": "a" * 20_001}).status_code == 422
+
+
+def test_compose_rejects_unknown_section():
+    result = compose(ComposeRequest(keywords="non-contrast\nRUL nodule", paragraphs=[
+        {"kind": "other", "title": None, "section": "nope", "text": "x"}]))
+    assert result.text is None and result.errors

@@ -19,9 +19,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.checks import MAX_CHARS, char_count
-from app.compose import ComposeRequest, compose, options as report_screen_options
-from app.formats import ReportInput, render
+from app.compose import ComposeRequest, compose, options as report_screen_options, questions
+from app.formats import MAX_ITEMS, Key, ReportInput, Text, render
 from app.keywords import parse_keywords
+from app.loose import interpret
 from app.llm import DEFAULT_QUEUE_TIMEOUT, LLMClient, MisconfiguredClient
 from app.report_checks import check_report
 from app.lung_form import OPTIONS, TEMPLATE_LINES, UNCHECKED, FormResult, LungForm, generate, t_by_size
@@ -83,6 +84,13 @@ def options() -> list[dict]:
 class ParseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(max_length=MAX_PASTE)
+
+
+class DraftRequest(ParseRequest):
+    """answers：補充問題的答案；fields：已選的顯影劑、檢查目的等（只用來決定還要問什麼）。"""
+    text: Text   # 比貼上報告的上限短：在 event loop 上解析，不可太久
+    answers: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
+    fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
 
 
 class ReviseRequest(BaseModel):
@@ -271,7 +279,7 @@ def _sentence_json(result: SentenceResult) -> dict:
         "paragraphs": [
             # group 直接帶入 /api/report 的 paragraphs，決定段落放在 Findings 的哪一類
             {"kind": p.kind, "group": "lung" if p.kind == "lobe" else "other",
-             "index": p.index, "title": p.title, "source": p.source,
+             "index": p.index, "title": p.title, "source": p.source, "section": p.section,
              "sentences": [{"text": s.text, "issues": list(s.issues)} for s in p.sentences]}
             for p in result.paragraphs
         ],
@@ -284,12 +292,15 @@ def _sentence_json(result: SentenceResult) -> dict:
 # ---------- #16 非同步產生：排隊與查詢 ----------
 
 @router.post("/drafts")
-async def create_draft(request: ParseRequest, drafts: DraftQueue | None = Depends(get_drafts)) -> dict:
+async def create_draft(request: DraftRequest, drafts: DraftQueue | None = Depends(get_drafts)) -> dict:
     """先回規則部分（常見句型；交給 LLM 的段落暫放關鍵字原文，source 為 pending）與工作編號。
     不需要 LLM、LLM 未設定或排隊已滿時 id 為 null、status 為 done，result 即最後結果。"""
-    parsed = parse_keywords(request.text)
+    interp = interpret(request.text, request.answers)
+    parsed = interp.parsed
     if parsed.errors:
-        return {"errors": list(parsed.errors), "id": None, "status": None, "ahead": None, "result": None}
+        return {"errors": list(parsed.errors), "id": None, "status": None, "ahead": None, "result": None,
+                "questions": []}
+    asked = questions(interp, request.fields)
     plan = plan_sentences(parsed)
     job = None
     if plan.prompt is None:
@@ -302,12 +313,21 @@ async def create_draft(request: ParseRequest, drafts: DraftQueue | None = Depend
             result = assemble(plan, None, [*plan.warnings, QUEUE_FULL])
         else:
             result = assemble(plan, None, plan.warnings, pending=True)
-    logger.info("drafts format=%s units=%d queued=%s", parsed.format, len(plan.units), job is not None)
+    logger.info("drafts format=%s units=%d questions=%d queued=%s", parsed.format, len(plan.units), len(asked),
+                job is not None)
     if job is None:
-        return {"errors": [], "id": None, "status": "done", "ahead": None, "result": _sentence_json(result)}
+        return {"errors": [], "id": None, "status": "done", "ahead": None, "result": _sentence_json(result),
+                "questions": asked}
     view = drafts.view(job.id)
     return {"errors": [], "id": job.id, "status": view["status"], "ahead": view["ahead"],
-            "result": _sentence_json(result)}
+            "result": _sentence_json(result), "questions": asked}
+
+
+@router.post("/drafts/questions")
+def draft_questions(request: DraftRequest) -> dict:
+    """只重新列出問題（選了顯影劑、檢查目的時用；不影響異常句，不必重新產生草稿）。"""
+    interp = interpret(request.text, request.answers)
+    return {"errors": list(interp.parsed.errors), "questions": questions(interp, request.fields)}
 
 
 @router.get("/drafts/{job_id}")
