@@ -53,7 +53,6 @@ class Section:
     group: str = "other"           # GROUPS 之一
     optional: bool = False         # 沒輸入、也沒有正常句時不印
     lobe_headings: bool = False    # 肺葉寫進這一段時，每個肺葉前面印肺葉全名（U）
-    by_contrast: dict[str, str] | None = None   # 正常句依有無顯影劑而不同（U 的血管）
 
 
 @dataclass(frozen=True)
@@ -75,7 +74,7 @@ class Format:
     numbered_sections: bool        # D：段落標題加編號
     all_normal: str | None         # 沒有異常時的 Impression（B）
     recommendation: tuple[str, str] | None   # (標題, 預設句)
-    purposes: dict[str, dict[str, str]] = field(default_factory=dict)   # 檢查目的 → {label, text, note}：全部正常時的 Impression（U）
+    purposes: dict[str, dict] = field(default_factory=dict)   # 檢查目的 → {label, text, note, findings}：全部正常時的 Impression（U）
     all_normal_compared: str | None = None   # 全部正常且有舊片時接在後面的句子（U）
     phrases: tuple[tuple[str, str], ...] = ()   # 常見句型（醫師原文），由 app/phrases.py 使用
 
@@ -90,7 +89,7 @@ class Format:
 
     @property
     def uses_contrast(self) -> bool:
-        return any(x.by_contrast for x in (*self.headers, *self.sections))
+        return any(h.by_contrast for h in self.headers)
 
     @property
     def label(self) -> str:
@@ -135,7 +134,6 @@ def _load(path: Path) -> Format:
                 sections.append(Section(key=s["key"], title=s["title"], normal=s.get("normal"),
                                         template=s.get("template"), optional=bool(s.get("optional")),
                                         lobe_headings=bool(s.get("lobe_headings")),
-                                        by_contrast=_by_contrast(s, path),
                                         group=group))
         order = [GROUPS.index(s.group) for s in sections]
         if order != sorted(order):
@@ -157,6 +155,9 @@ def _load(path: Path) -> Format:
     )
     if fmt.id != path.stem:
         raise ValueError(f"{path.name}: id 與檔名不符")
+    with_normal = {s.key for s in sections if s.normal}
+    if any(set(p.get("findings", {})) - with_normal for p in fmt.purposes.values()):
+        raise ValueError(f"{path.name}: 檢查目的的 findings 需對應有正常句的段落")
     return fmt
 
 
@@ -289,11 +290,10 @@ def render(data: ReportInput) -> ReportResult:
             paragraphs(s.group)
             continue
         entered = data.sections.get(s.key, "").strip()
-        normal = s.by_contrast[contrast] if s.by_contrast else s.normal
         if entered:
             block(heading(s.title), entered)
-        elif normal:
-            block(heading(s.title), normal)
+        elif s.normal:
+            block(heading(s.title), s.normal)
         elif s.template:
             text = fill(s.template, False, s.title)
             if text:

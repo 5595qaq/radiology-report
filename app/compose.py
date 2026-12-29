@@ -124,8 +124,8 @@ def _usage(fmt: Format, name: str) -> list[str]:
     examples = {**FIELD_EXAMPLES, **_KEYWORD_EXAMPLES}
     out = []
     if name == "contrast":
-        by = [(x.title, x.by_contrast) for x in (*fmt.headers, *fmt.sections) if x.by_contrast]
-        return [f"會改變這幾段的內容：{'、'.join(title for title, _ in by)}"]
+        by = [h.title for h in fmt.headers if h.by_contrast]
+        return [f"會改變這一段的內容：{'、'.join(by)}"]
     if name == "purpose":
         return ["沒有輸入任何異常時，Impression 依這一項寫；有輸入異常時不使用"]
     places += [(f"Impression（{p['label']}）", p["text"]) for p in fmt.purposes.values()]
@@ -167,9 +167,9 @@ def _place(fmt: Format, group: str) -> tuple[str, str | None]:
         return "free", None
     if any(s.dynamic and s.group == group for s in fmt.sections):
         return "slot", None
-    for s in fmt.sections:
-        if not s.dynamic and s.group == group:
-            return "section", s.key
+    matches = [s for s in fmt.sections if not s.dynamic and s.group == group]
+    if matches:   # 同類有多段時，選填、沒有正常句的那段（U 的 Others）優先，不蓋掉別段（Upper Abdomen）的正常句
+        return "section", next((s for s in matches if s.optional and not s.normal), matches[0]).key
     return "none", None
 
 
@@ -265,6 +265,11 @@ def compose(req: ComposeRequest) -> ReportResult:
             text, notes = _all_normal_impression(fmt, fields, req.lung_form is not None)
             impression = [text] if text else []
             warnings += notes
+        # 該檢查目的要多寫的句子（術後變化）接在該段正常句前面；附勾選表表示有腫瘤，不寫
+        extra = fmt.purposes.get(fields.get("purpose", ""), {}).get("findings", {})
+        if extra and req.lung_form is None:
+            sections.update({s.key: f"{extra[s.key]}\n{s.normal}" for s in fmt.sections if s.key in extra})
+            warnings.append("檢查目的是「胸部腫瘤術後追蹤」，已寫術後變化與沒有局部復發的句子，請確認與影像相符")
     tail = apply_phrases(parsed).impression_tail
     impression_tail = None
     if tail and impression and impression[-1].strip() == tail:

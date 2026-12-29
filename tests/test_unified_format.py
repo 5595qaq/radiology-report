@@ -40,17 +40,18 @@ def test_all_normal_layout():
     assert result.errors == ()
     assert result.text == "\r\n".join([
         "Clinical Information:", "cough", "",
-        "Technique:", "Axial imaging of the chest was obtained without contrast.", "",
+        "Technique:", "Axial imaging of the chest was obtained without contrast.",
+        "Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.", "",
         "Findings:", "",
-        "Heart:", "The heart is normal in size. No pericardial effusion or nodularity.", "",
+        "Heart and Great Vessels:", "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm.", "",
         "Lungs:", "No suspicious pulmonary nodule or mass. No consolidation.", "",
-        "Airway:", "The trachea and main bronchi are patent.", "",
+        "Airways:", "The trachea and main bronchi are patent.", "",
         "Pleura:", "No pleural effusion, thickening or nodularity.", "",
         "Lymph Nodes:",
-        "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.", "",
-        "Vessels:", "unremarkable.", "",
-        "Chest Wall:", "No chest wall invasion or rib destruction.", "",
-        "Bones:", "No suspicious lytic or sclerotic osseous lesion.", "",
+        "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.", "",
+        "Chest Wall and Bones:",
+        "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.", "",
+        "Upper Abdomen:", "No focal lesion in the visualized liver or adrenal glands.", "",
         "Impression:"])
     assert "Impression 尚未輸入" in result.warnings
     assert any("沒有輸入任何異常" in w for w in result.warnings)
@@ -65,13 +66,18 @@ def test_abnormal_layout_lobes_under_lungs():
     assert "\r\nLungs:\r\nLeft Upper Lobe:\r\nA ground-glass opacity (GGO) measuring 4 mm" in text
     assert "\r\nRight Upper Lobe:\r\nThere is focal interlobular thickening" in text
     assert "No suspicious pulmonary nodule" not in text          # 肺有異常就不印肺的正常句
-    assert text.index("Bones:") < text.index("Others:\r\n") < text.index("Impression:\r\n1. ")
+    assert text.index("Upper Abdomen:") < text.index("Others:\r\n") < text.index("Impression:\r\n1. ")
     assert text.endswith("Recommendation:\r\nContinue clinical follow-up. "
                          "Another imaging study may be warranted in 3 months.")
     assert "\n" not in text.replace("\r\n", "")
     assert not any("沒有輸入任何異常" in w for w in result.warnings)
     assert any("統一格式" in w and "Lungs" in w for w in result.warnings)
     assert not any("格式 U" in w for w in result.warnings)
+
+
+def test_other_goes_to_others_and_keeps_upper_abdomen():
+    text = draft("other: internal fixation plate, L clavicle\n").text
+    assert "Upper Abdomen:\r\nNo focal lesion in the visualized liver or adrenal glands.\r\n\r\nOthers:\r\n" in text
 
 
 def test_sections_without_input_are_omitted():
@@ -81,10 +87,11 @@ def test_sections_without_input_are_omitted():
 
 
 def test_pending_or_unsupported_sentences_are_not_printed():
-    """無顯影劑胸部 CT 不能說的、以及還沒決定的句子，都不自動印。"""
-    text = draft("").text.lower()
-    for word in ("filling defect", "liver", "adrenal", "brain", "no prior", "metastas", "normal chest"):
-        assert word not in text
+    """胸部 CT 沒有掃到的部位、要看顯影時相才能說的、以及還沒決定的句子，都不自動印。"""
+    for contrast in ("without", "with"):
+        text = draft("", contrast=contrast).text.lower()
+        for word in ("filling defect", "embolism", "pelvi", "bowel", "brain", "no prior", "normal chest", "metastas"):
+            assert word not in text
 
 
 def test_followup_12m_goes_to_recommendation():
@@ -115,19 +122,28 @@ def test_own_sentences_do_not_trigger_checks(keywords):
     assert [i for i in check_report(text) if i.kind == "consistency"] == []
 
 
+HEART = "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm."
+BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones."
+
+
 @pytest.mark.parametrize("other, line", [
-    ("Coronary artery calcification.", "unremarkable."),
-    ("Atherosclerotic plaques in the aortic arch.", "unremarkable."),
-    ("Ascending aortic aneurysm 45 mm.", "unremarkable."),
+    ("Ascending aortic aneurysm 45 mm.", HEART),
+    ("Dilatation of the ascending aorta.", HEART),
+    ("Pericardial effusion.", HEART),
+    ("Cardiomegaly.", HEART),
+    ("Hepatic cyst 12 mm.", "No focal lesion in the visualized liver or adrenal glands."),
+    ("Left adrenal nodule 15 mm.", "No focal lesion in the visualized liver or adrenal glands."),
+    ("Metastases in the liver.", "No focal lesion in the visualized liver or adrenal glands."),
+    ("Sclerotic lesion in the T5 vertebral body.", BONES),
     ("Right pleural thickening.", "No pleural effusion, thickening or nodularity."),
     ("Left pleural effusion.", "No pleural effusion, thickening or nodularity."),
     ("Endobronchial lesion in the left main bronchus.", "The trachea and main bronchi are patent."),
-    ("Chest wall invasion of the left 3rd rib.", "No chest wall invasion or rib destruction."),
-    ("Rib destruction on the left side.", "No chest wall invasion or rib destruction."),
+    ("Chest wall invasion of the left 3rd rib.", BONES),
+    ("Rib destruction on the left side.", BONES),
     ("Multiple nodules in both lungs.", "No suspicious pulmonary nodule or mass. No consolidation."),
     ("Emphysematous changes in both lungs.", "No suspicious pulmonary nodule or mass. No consolidation."),
     ("Enlarged axillary lymph node.",
-     "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria."),
+     "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."),
 ])
 def test_other_contradicting_normal_sentence_is_flagged(other, line):
     """other: 的異常放在 Others，該部位的正常句仍會印：要提醒醫師刪改那一句。"""
@@ -138,7 +154,8 @@ def test_other_contradicting_normal_sentence_is_flagged(other, line):
 
 
 @pytest.mark.parametrize("other", ["Thyroid nodule 8 mm.", "Internal fixation plate in the left clavicle.",
-                                   "Small juxtapleural fat."])
+                                   "Small juxtapleural fat.", "Coronary artery calcification.",
+                                   "Abdominal aortic aneurysm.", "Fatty liver."])
 def test_unrelated_other_is_not_flagged(other):
     text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
                                   paragraphs=[{"kind": "other", "title": None, "text": other}])).text
@@ -154,23 +171,16 @@ def test_contrast_must_be_chosen(value):
     assert result.text is None and "請選擇有沒有打顯影劑" in result.errors
 
 
-def test_contrast_changes_only_technique_and_vessels():
+def test_contrast_changes_only_technique():
     without, with_ = (draft("", contrast=c).text.split("\r\n") for c in ("without", "with"))
-    assert [(a, b) for a, b in zip(without, with_, strict=True) if a != b] == [
-        ("Axial imaging of the chest was obtained without contrast.", "CT of the chest with IV contrast."),
-        ("unremarkable.", "The great vessels are patent, without filling defect or encasement.")]
+    at = without.index("Technique:") + 1
+    assert without[at:at + 2] == ["Axial imaging of the chest was obtained without contrast.",
+                                  "Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast."]
+    assert without[:at] + ["CT of the chest with IV contrast."] + without[at + 2:] == with_
 
 
 def test_old_formats_do_not_ask_for_contrast():
     assert all("contrast" not in input_fields(f) for f in "ABCDE")
-
-
-@pytest.mark.parametrize("other", ["Filling defect in the right pulmonary artery.", "Pulmonary embolism.",
-                                   "Coronary artery calcification."])
-def test_contrast_vessel_sentence_contradiction_is_flagged(other):
-    text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "with"},
-                                  paragraphs=[{"kind": "other", "title": None, "text": other}])).text
-    assert any("血管" in i.message for i in check_report(text))
 
 
 def test_by_contrast_needs_both_sentences(tmp_path):
@@ -190,10 +200,11 @@ def impression_of(result):
 
 @pytest.mark.parametrize("purpose, sentence", [
     ("general", "No acute abnormality in the chest."),
-    ("symptom", "No CT findings to explain the patient's chest pain."),
-    ("suspected", "No CT evidence of malignancy within the scanned range."),
-    ("follow_up", "No CT evidence of local recurrence or metastatic disease within the scanned range."),
-    ("staging", "No CT evidence of nodal or distant metastasis within the scanned range."),
+    ("symptom", "No CT findings in the chest to explain the patient's chest pain."),
+    ("suspected", "No CT evidence of malignancy in the chest."),
+    ("follow_up", "No CT evidence of recurrent or metastatic disease in the chest."),
+    ("follow_up_chest_surgery", "No CT evidence of recurrent or metastatic disease in the chest."),
+    ("staging", "No CT evidence of nodal or distant metastasis in the chest."),
 ])
 def test_all_normal_impression_by_purpose(purpose, sentence):
     fields = {"purpose": purpose, "symptom": "chest pain."}
@@ -235,6 +246,33 @@ def test_general_purpose_with_cancer_history_is_flagged():
     fields = {"purpose": "general", "clinical_info": "Colon cancer s/p operation"}
     assert any("癌症" in w for w in draft("", fields=fields).warnings)
     assert not any("癌症" in w for w in draft("", fields={**fields, "purpose": "follow_up"}).warnings)
+
+
+POST_OP = "Expected postsurgical changes. No new soft tissue mass to suggest local recurrence."
+
+
+def test_chest_surgery_follow_up_adds_postsurgical_sentence():
+    fields = {"purpose": "follow_up_chest_surgery"}
+    result = draft("", fields=fields)
+    assert f"Lungs:\r\n{POST_OP}\r\nNo suspicious pulmonary nodule or mass. No consolidation.\r\n" in result.text
+    assert any("術後變化" in w for w in result.warnings)
+    assert not any("未印該段的正常句" in w for w in result.warnings)
+    # 其他檢查目的、有輸入異常、附勾選表時都不寫
+    assert POST_OP not in draft("", fields={"purpose": "follow_up"}).text
+    assert POST_OP not in draft("other: coronary artery calcification\n", fields=fields).text
+    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
+            "size_cm": "2.5", "t": ["T1c"], "n": ["N0"], "m": ["M0"]}
+    with_form = compose(ComposeRequest(keywords="", fields={"contrast": "with", **fields}, lung_form=form))
+    assert with_form.errors == () and POST_OP not in with_form.text
+
+
+def test_purpose_findings_need_known_section(tmp_path):
+    from app.formats import _load
+    path = tmp_path / "Z.yaml"
+    path.write_text("id: Z\nname: z\nfindings:\n  free: true\nimpression:\n  all_normal_by_purpose:\n"
+                    "    p: {label: p, text: t, findings: {lungs: x}}\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        _load(path)
 
 
 def test_invalid_purpose_is_error():

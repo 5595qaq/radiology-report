@@ -18,32 +18,30 @@ Clinical Information:
 
 Technique:
 Axial imaging of the chest was obtained without contrast.
+Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.
 
 Findings:
 
-Heart:
-The heart is normal in size. No pericardial effusion or nodularity.
+Heart and Great Vessels:
+Normal heart size. No pericardial effusion. No thoracic aortic aneurysm.
 
 Lungs:
 No suspicious pulmonary nodule or mass. No consolidation.
 
-Airway:
+Airways:
 The trachea and main bronchi are patent.
 
 Pleura:
 No pleural effusion, thickening or nodularity.
 
 Lymph Nodes:
-No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.
+No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
 
-Vessels:
-unremarkable.
+Chest Wall and Bones:
+No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.
 
-Chest Wall:
-No chest wall invasion or rib destruction.
-
-Bones:
-No suspicious lytic or sclerotic osseous lesion.
+Upper Abdomen:
+No focal lesion in the visualized liver or adrenal glands.
 
 Impression:
 ```
@@ -53,15 +51,14 @@ Impression:
 
 ## 範例二：有顯影劑
 
-其他段落都和範例一相同，只有這兩段不同：
+其他段落都和範例一相同，只有 Technique 不同，也不印「沒打顯影劑所以評估受限」那一句：
 
 ```
 Technique:
 CT of the chest with IV contrast.
-
-Vessels:
-The great vessels are patent, without filling defect or encasement.
 ```
+
+有打顯影劑時，也不會自動寫沒有肺栓塞（pulmonary embolism），因為要看顯影時相。需要時請您自己寫。
 
 ## 範例三：有顯影劑，多項異常
 
@@ -77,8 +74,8 @@ CT chest dated 2023/12/18
 
 Findings:
 
-Heart:
-The heart is normal in size. No pericardial effusion or nodularity.
+Heart and Great Vessels:
+Normal heart size. No pericardial effusion. No thoracic aortic aneurysm.
 
 Lungs:
 Left Upper Lobe:
@@ -86,23 +83,20 @@ A ground-glass opacity (GGO) measuring 4 mm is noted in the LUL. There has been 
 Right Upper Lobe:
 There is focal interlobular thickening over the right upper lobe. Adjacent to this area, surgical stitches are visualized, consistent with previous operative intervention.
 
-Airway:
+Airways:
 The trachea and main bronchi are patent.
 
 Pleura:
 No pleural effusion, thickening or nodularity.
 
 Lymph Nodes:
-No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.
+No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
 
-Vessels:
-The great vessels are patent, without filling defect or encasement.
+Chest Wall and Bones:
+No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.
 
-Chest Wall:
-No chest wall invasion or rib destruction.
-
-Bones:
-No suspicious lytic or sclerotic osseous lesion.
+Upper Abdomen:
+No focal lesion in the visualized liver or adrenal glands.
 
 Impression:
 1. Stable GGO measuring 4 mm in the LUL with no change since the previous CT scan in 2023/12/18.
@@ -123,29 +117,35 @@ Continue clinical follow-up. Another imaging study may be warranted in 3 months.
 
    | 段落 | 句子 |
    | --- | --- |
+   | Technique（無顯影劑）第一句 | `Axial imaging of the chest was obtained without contrast.` |
+   | Technique（無顯影劑）第二句 ★ | `Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.` |
    | Technique（有顯影劑）★ | `CT of the chest with IV contrast.` |
-   | Heart | `The heart is normal in size.` |
-   | Heart ★ | `No pericardial effusion or nodularity.` |
+   | Heart and Great Vessels ★ | `Normal heart size. No pericardial effusion. No thoracic aortic aneurysm.` |
    | Lungs ★ | `No suspicious pulmonary nodule or mass. No consolidation.` |
-   | Airway ★ | `The trachea and main bronchi are patent.` |
+   | Airways ★ | `The trachea and main bronchi are patent.` |
    | Pleura ★ | `No pleural effusion, thickening or nodularity.` |
-   | Lymph Nodes ★ | `No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes by size criteria.` |
-   | Vessels（無顯影劑） | `unremarkable.` |
-   | Vessels（有顯影劑）★ | `The great vessels are patent, without filling defect or encasement.` |
-   | Chest Wall ★ | `No chest wall invasion or rib destruction.` |
-   | Bones ★ | `No suspicious lytic or sclerotic osseous lesion.` |
+   | Lymph Nodes ★ | `No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.` |
+   | Chest Wall and Bones ★ | `No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.` |
+   | Upper Abdomen ★ | `No focal lesion in the visualized liver or adrenal glands.` |
 
-   請特別看三點：無顯影劑時，肺門（hilar）淋巴結這樣寫可以嗎？每份報告都要提到鎖骨上（supraclavicular）和腋下（axillary）淋巴結嗎？要不要加上沒有氣胸（pneumothorax）？
+   請特別看三點：
+   - 每份報告都自動提到肝臟和腎上腺，可以嗎？沒打顯影劑時也可以嗎？
+   - 每份報告都自動提到鎖骨上（supraclavicular）和腋下（axillary）淋巴結，可以嗎？
+   - 要不要加上沒有氣胸（pneumothorax）？
 
 2. **沒有任何異常時，Impression 這樣寫可以嗎？** 由您在畫面上選檢查目的，系統印對應的句子。全部都不是您的原文 ★。
 
    | 檢查目的 | Impression |
    | --- | --- |
    | 一般檢查，無癌症病史 | `No acute abnormality in the chest.` |
-   | 因症狀檢查 | `No CT findings to explain the patient's （症狀）.` |
-   | 懷疑癌症或找原發病灶 | `No CT evidence of malignancy within the scanned range.` |
-   | 癌症術後追蹤 | `No CT evidence of local recurrence or metastatic disease within the scanned range.` |
-   | 已知癌症，初次分期 | `No CT evidence of nodal or distant metastasis within the scanned range.`（原發腫瘤由您另外寫） |
+   | 因症狀檢查 | `No CT findings in the chest to explain the patient's （症狀）.` |
+   | 懷疑癌症或找原發病灶 | `No CT evidence of malignancy in the chest.` |
+   | 癌症追蹤（沒有開過胸部手術） | `No CT evidence of recurrent or metastatic disease in the chest.` |
+   | 胸部腫瘤術後追蹤 | 同上一列 |
+   | 已知癌症，初次分期 | `No CT evidence of nodal or distant metastasis in the chest.`（原發腫瘤由您另外寫） |
+
+   選「胸部腫瘤術後追蹤」且沒有輸入異常時，Lungs 段會先印這句 ★，再印正常句，並提醒您確認：
+   `Expected postsurgical changes. No new soft tissue mass to suggest local recurrence.`
 
    有填舊片日期時，下一行會再印 `No significant change since （日期）.`，並提醒您確認。
 

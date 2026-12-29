@@ -219,7 +219,7 @@ rec: biopsy or imaging 3m
 
 會印出可能錯誤的分期或判讀，而且系統沒有提醒。能改成 B 類做法的先改；不能改的集中成是非題，一次問完。
 
-- 統一格式的正常句（`config/formats/U.yaml`，見 `docs/decisions.md` 2026/12/29）：部分句子由使用者提供（網路資料＋AI 整理），不是醫師原文；沒輸入的部位會自動印出，等於替醫師寫下陰性結論（例如鎖骨上與腋下淋巴結、胸壁侵犯、氣管通暢），請醫師逐句確認。沒有輸入異常時的 Impression（依檢查目的，5 句，另有「No significant change since…」）也是暫定句。題目見 `docs/doctor-review/unified-format-sample.md` 問題 1、2
+- 統一格式的正常句（`config/formats/U.yaml`，見 `docs/decisions.md` 2026/12/29）：部分句子由使用者提供（網路資料＋AI 整理），不是醫師原文；沒輸入的部位會自動印出，等於替醫師寫下陰性結論（例如鎖骨上與腋下淋巴結、胸壁腫塊、氣管通暢、肝臟與腎上腺），請醫師逐句確認。沒有輸入異常時的 Impression（依檢查目的，6 種，另有「No significant change since…」）與胸部腫瘤術後追蹤的術後變化句也是暫定句。題目見 `docs/doctor-review/unified-format-sample.md` 問題 1、2
 
 ### 上線前試用（約 15 分鐘，取代逐條確認）
 

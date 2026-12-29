@@ -251,9 +251,9 @@ _ORGANS = [
      re.compile(r"\bheart(?:\s+size)?\s+is\s+(?:normal|within\s+normal)|\bnormal\s+heart\s+size\b", _I)),
     ("骨頭",
      re.compile(r"\bosteoblastic\b|\bosteolytic\b|\blytic\s+lesions?|\bsclerotic\s+(?:lesions?|changes?)"
-                r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)", _I),
-     re.compile(r"\b(?:osseous|bone|bony)\b|\bfractures?\b", _I), None),
-    # 以下四項配合統一格式（config/formats/U.yaml）的正常句
+                r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)|\brib\s+(?:destruction|erosion)\w*", _I),
+     re.compile(r"\b(?:osseous|bones?|bony)\b|\bfractures?\b", _I), None),
+    # 以下配合統一格式（config/formats/U.yaml）的正常句
     ("肺部", re.compile(r"(?=.*\b(?:lungs?|pulmonary|lobes?)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
                       r"|infiltrat\w*|ggos?|emphysema\w*|fibrosis|cavit\w*|metasta\w*)\b", _I),
      re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I), None),
@@ -264,9 +264,14 @@ _ORGANS = [
      re.compile(r"(?!)"), re.compile(r"\btrachea\b.*\bpatent\b", _I)),
     ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
                       r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
-     re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$|\bgreat\s+vessels\s+are\s+patent\b", _I)),
+     re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$", _I)),   # 單獨一行：格式 D 的 Vessels
+    ("主動脈瘤", re.compile(r"^(?!.*\babdominal\b)(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
+     re.compile(r"\baortic\s+aneurysm", _I), None),
+    ("肝臟或腎上腺", re.compile(r"(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
+                            r"|metasta\w*|adenomas?|hemangiomas?)\b|\bhepatoma\b", _I),
+     re.compile(r"\bfocal\s+lesion\b.*\b(?:liver|adrenal)", _I), None),
     ("胸壁", re.compile(r"\bchest\s+wall\s+(?:invasion|mass\w*|lesion\w*|tumou?r\w*)|\brib\s+(?:destruction|erosion|fracture)\w*", _I),
-     re.compile(r"\bchest\s+wall\s+invasion|\brib\s+destruction", _I), None),
+     re.compile(r"\bchest\s+wall\s+(?:invasion|mass)|\brib\s+destruction", _I), None),
     # 只算「和之前比較」的寫法；increased markings、decreased volume 這類描述不算
     ("新的或有變化",
      re.compile(rf"\bnew(?:ly)?\b|\bprogress(?:ion|ed)\b|\b(?:increas|decreas)\w*\s+(?:in\s+)?size\b"
