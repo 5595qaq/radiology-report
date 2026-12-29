@@ -317,6 +317,12 @@ def test_report_warns_when_fields_carried_over_to_new_draft():
     assert "copied" in rule and "!keywords.trim()" in rule
 
 
+def test_quick_choice_answers_the_question():
+    code = report_js()
+    body = code[code.index("function renderQuestion(q)"):code.index("async function answer(")]
+    assert "answer(q, q.quick[0])" in body and "q.quick[1]" in body
+
+
 # ---------- 自動勾選肺癌勾選表（F9） ----------
 
 def test_prefill_only_when_attached_and_not_revising():

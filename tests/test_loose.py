@@ -58,7 +58,7 @@ def test_example_1():
 
 def test_example_2_unanswered_keeps_original_and_flags():
     interp = interpret(EXAMPLE_2)
-    assert ids(interp) == ["resected:2.2", "join:4", "lobe:2.2-0"]
+    assert ids(interp) == ["resected:2.2", "join:4"]            # 回答「目前仍有」才問哪一葉
     result = draft(EXAMPLE_2)
     assert result.errors == ()
     lungs = section(result.text, "Lungs")
@@ -82,11 +82,65 @@ def test_example_2_answers():
 
 
 def test_skip_is_accepted_and_not_asked_again():
-    answers = {"resected:2.2": "skip", "join:4": "skip", "lobe:2.2-0": "skip"}
+    answers = {"resected:2.2": "skip", "join:4": "skip"}
     interp = interpret(EXAMPLE_2, answers)
     assert all(q["value"] == "skip" for q in questions(interp, {}))
     assert draft(EXAMPLE_2, answers).errors == ()
     assert any("是否已切除" in n for n in interp.notes)      # 略過仍然提醒
+
+
+# ---------- 病灶只寫一側、手術寫了肺葉 ----------
+
+def lobe_question(line, answer="present"):
+    interp = interpret(line, {"resected:1": answer} if answer else {})
+    return next((q for q in interp.questions if q.id.startswith("lobe:")), None)
+
+
+NODULES = "Rt lung nodules post Rt VATS RUL/RML wedge resection"
+
+
+@pytest.mark.parametrize("answer", [None, "skip", "resected"])
+def test_lobe_is_only_asked_when_the_lesion_is_still_there(answer):
+    assert lobe_question(NODULES, answer) is None
+
+
+def test_lobe_question_offers_the_surgery_site_without_choosing_it():
+    q = lobe_question(NODULES)
+    assert q.quick == ("RUL,RML", "和手術部位相同（RUL、RML）")
+    assert "RUL/RML" in q.text and q.value is None                                # 只提供選項，不自動帶入
+    assert [v for v, _ in q.choices] == ["RUL", "RML", "RLL"]
+    parsed = interpret(NODULES, {"resected:1": "present", q.id: q.quick[0]}).parsed
+    assert [f.lobes for f in parsed.findings] == [("RUL", "RML")]
+
+
+@pytest.mark.parametrize("line", [
+    "Rt lung nodules s/p RUL lobectomy",                  # 整葉切除：病灶不會還在那一葉
+    "Rt lung nodules s/p LUL wedge resection",            # 手術在另一側
+    "Rt lung nodules s/p Rt VATS",                        # 手術沒寫肺葉
+    "Rt lung nodules s/p RUL wedge resection, no recurrence in RLL",    # 後面的肺葉不是手術部位
+    "Rt lung nodules s/p RUL wedge resection, largest in RLL",
+    "Rt lung nodules after RUL wedge resection for RLL cancer",
+    "Rt lung nodules s/p VATS resection of right upper lobe",           # 沒寫 wedge：可能整葉切除
+    "Rt lung nodules s/p VATS with RUL resection",
+    "Rt lung nodules s/p RUL wedge resection and RML wedge",
+    "Rt lung nodules s/p RUL wedge resection and RML wedge resection",  # 同一行有兩個手術，只看得到一個
+    "Rt lung nodules s/p RUL/RML wedge resection and RLL segmentectomy",
+])
+def test_no_surgery_site_choice_when_it_cannot_apply(line):
+    q = lobe_question(line)
+    assert q.quick is None and "手術" not in q.text
+
+
+@pytest.mark.parametrize("surgery, lobes", [
+    ("s/p RUL wedge resection", "RUL"), ("post Rt VATS wedge resection of right middle lobe in 2023", "RML"),
+    ("status post RLL segmentectomy", "RLL"), ("s/p Rt VATS RUL/RML wedge resections", "RUL,RML")])
+def test_clear_sublobar_surgery_is_offered(surgery, lobes):
+    assert lobe_question(f"Rt lung nodules {surgery}").quick[0] == lobes
+
+
+def test_lobe_question_without_surgery_is_unchanged():
+    q = next(q for q in interpret("Rt lung nodules").questions if q.id.startswith("lobe:"))
+    assert q.quick is None and q.text == "這個肺部發現只寫了右側，在哪一葉？（選填）"
 
 
 # ---------- 位置 ----------
@@ -245,11 +299,13 @@ def test_invalid_comparison_date_is_reported():
 
 def test_invalid_answers_are_ignored():
     interp = interpret(EXAMPLE_2, {"resected:2.2": "x", "lobe:2.2-0": "LUL", "nope": "y"})
-    assert {q.id: q.value for q in interp.questions} == {"resected:2.2": None, "join:4": None, "lobe:2.2-0": None}
+    assert {q.id: q.value for q in interp.questions} == {"resected:2.2": None, "join:4": None}
+    present = interpret(EXAMPLE_2, {"resected:2.2": "present", "lobe:2.2-0": "LUL"})
+    assert {q.id: q.value for q in present.questions}["lobe:2.2-0"] is None
 
 
 def test_at_most_three_open_questions():
-    text = EXAMPLE_2.split("\n", 1)[1] + "\nStable RLL nodule"
+    text = EXAMPLE_2.split("\n", 1)[1] + "\nStable RLL nodule\nLt lung consolidation"
     interp = interpret(text)
     assert len(interp.questions) >= 4
     assert len(ids(interp)) == 3 and ids(interp)[0] == "contrast"
@@ -300,7 +356,7 @@ def test_unclear_item_is_not_sent_to_llm():
 
 def test_drafts_api_returns_questions():
     data = client.post("/api/drafts", json={"text": EXAMPLE_2}).json()
-    assert [q["id"] for q in data["questions"]] == ["resected:2.2", "join:4", "lobe:2.2-0"]
+    assert [q["id"] for q in data["questions"]] == ["resected:2.2", "join:4"]
     assert data["result"]["paragraphs"][0]["section"] == "lungs"
     data = client.post("/api/drafts/questions", json={"text": "", "fields": {"contrast": "with"}}).json()
     assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with"), ("purpose", None)]

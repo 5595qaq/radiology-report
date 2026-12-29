@@ -164,6 +164,13 @@
       }
     } else {
       let read;
+      if (q.quick) {                        // 例如「和手術部位相同（RUL、RML）」：按一下就送出
+        const quick = document.createElement("button");
+        quick.type = "button";
+        quick.textContent = q.quick[1];
+        quick.addEventListener("click", () => answer(q, q.quick[0]));
+        set.append(quick, " ");
+      }
       if (q.kind === "multi") {
         const boxes = q.choices.map((c) => option("checkbox", c.value, c.label, chosen.includes(c.value)));
         set.append(...boxes.map((b) => b.label));
