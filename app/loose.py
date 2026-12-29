@@ -98,11 +98,20 @@ _BULLET = re.compile(r"^\s*(?:[-•*·]\s+|[0-9]{1,2}[.)、]\s+)")
 _SENTENCE = re.compile(r"[;；]\s*|(?<=[A-Za-z]{4})\.\s+(?=[A-Za-z])|(?<=\b[LR][UML]L)\.\s+(?=[A-Za-z])|(?<=[cm]m)\.\s+(?=[A-Za-z])")
 _DATE = r"[0-9]{4}[./\-]\s*[0-9]{1,2}[./\-]\s*[0-9]{1,2}"
 _CMP_LINE = re.compile(rf"\s*(?:cmp|compar\w*|prior|previous)\b(?:\s+(?:to|with|the|chest|CT|study|exam|scan|dated?|prior|previous))*\s*({_DATE})\s*\.?\s*$", _I)
+_COMPARISON_KEY = re.compile(r"\s*comparison\s*[:：]", _I)
 _CMP_INSIDE = re.compile(rf"\b(?:compar\w*\s+(?:to|with)|prior\s+CT|previous\s+CT)\b[^0-9]{{0,30}}({_DATE})", _I)
 _REC = re.compile(r"\s*(?:(?:suggest|recommend|advise)\w*\b.*"
                   r"|(?:f/u|follow[- ]?up)\b.*[0-9]+\s*(?:m|mos?|months?|w|weeks?|y|years?)\b.*)$", _I)
 _KEYED = re.compile(r"\s*([^:：]+?)\s*[:：]")
 _LEVELS = re.compile(r"\b([CTL])([0-9]{1,2})\s*[,/]\s*(?=[0-9]{1,2}\b(?!\s*(?:mm|cm)\b))", _I)   # T12,11 → T12, T11
+
+
+_SECTION_NAMES = {NODES: "縱隔與淋巴結", BONES: "骨頭與胸壁", HEART: "心臟與血管", PLEURA: "肋膜", AIRWAYS: "氣道", ABDOMEN: "上腹部"}
+# 幾個發現連在同一行、沒有標點（貼上時換行不見）：大寫開頭的這些字常是下一個發現的開始
+_NEXT_FINDING = re.compile(r"(?<=[A-Za-z0-9)])\s+(?=(?:No|S/P|Status post|Bilateral|Both|Right|Left|Rt|Lt|Stable|New|Multiple|Mild"
+                           r"|Subcentimeter|Small|Calcified|Enlarged|RUL|RML|RLL|LUL|LLL)\s)")
+_NOT_AN_END = re.compile(r"\b(?:in|of|at|to|on|over|and|or|with|post|s/p|status|the|from|near|after|for|both|bilateral|right|left|rt|lt"
+                         r"|stable|new|multiple|mild|small|calcified|enlarged|subcentimeter|no)$", _I)
 
 
 # ---------- 結果 ----------
@@ -255,9 +264,28 @@ def _negative(text: str) -> Negative | None:
     return None
 
 
+def _run_on(text: str) -> list[str]:
+    """「GGO in LUL Bilateral bronchiectasis No cardiomegaly」→ 三項。前後都要各自是完整的發現才拆。"""
+    def complete(part: str) -> bool:
+        return bool(_sections(part) or _LUNG.search(part) and (_lobes(part) or _side(part)) or _negative(part))
+
+    pieces, out = _NEXT_FINDING.split(text), []
+    cur = pieces[0]
+    for i, nxt in enumerate(pieces[1:], 1):
+        rest = " ".join(pieces[i:])
+        # 病灶後面的肺部手術要留在同一項，才能問「切除了沒」
+        surgery = re.match(r"(?:S/P|Status post)\b", nxt) and (_LUNG_SURGERY.search(rest) or not _sections(nxt))
+        if complete(cur) and complete(nxt) and not surgery and not _NOT_AN_END.search(cur):
+            out.append(cur)
+            cur = nxt
+        else:
+            cur += " " + nxt
+    return [*out, cur]
+
+
 def _segments(text: str) -> list[str]:
     out = []
-    for part in _SENTENCE.split(text):
+    for part in [p for s in _SENTENCE.split(text) for p in _run_on(s)]:
         part = part.strip()
         # 「No pleural effusion, RUL nodule 5mm」：否定只到有肺葉或大小的那一項之前
         if _NEGATIVE.match(part):
@@ -296,6 +324,9 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
             notes.append(f"第 {n} 行太長，沒有分析，照原文放在 Others，請分成一行一個發現")
             continue
         body = _BULLET.sub("", raw)
+        if m := _COMPARISON_KEY.match(body):       # 報告上的標題；和 CMP: 相同
+            dated = _CMP_LINE.match(f"CMP {body[m.end():]}")
+            body = f"CMP: {dated.group(1) if dated else body[m.end():].strip()}"
         technique, value = _technique(body)
         if technique:
             contrasts |= value
@@ -318,7 +349,10 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
             rec = body.strip()
             continue
         body = _LEVELS.sub(lambda m: f"{m.group(1)}{m.group(2)}, {m.group(1)}", body)
-        loose += [(n, s) for s in _segments(" ".join(body.split()))]
+        segments = _segments(" ".join(body.split()))
+        if len(segments) > 1:
+            notes.append(f"第 {n} 行寫了 {len(segments)} 個發現，已自動分開，請確認分得對不對")
+        loose += [(n, s) for s in segments]
 
     strict = parse_keywords("\n".join(strict_lines))
     if strict.errors:
@@ -405,7 +439,7 @@ def _join_lines(items: list[tuple[int, str]], answers, questions, notes) -> list
             continue
         following = items[i + 1] if i + 1 < len(items) else None
         if following and following[0] == n + 1 and _UNFINISHED.search(text) and not _AFTER.match(following[1]):
-            q = Question(f"join:{n}", "choice", f"第 {n} 行的結尾和第 {n + 1} 行是同一個發現嗎？", (n, n + 1),
+            q = Question(f"join:{n}", "choice", "這兩行是同一個發現嗎？", (n, n + 1),
                          (("same", "同一個"), ("separate", "分開")))
             value = _answer(questions, q, answers)
             if value == "same":
@@ -413,7 +447,7 @@ def _join_lines(items: list[tuple[int, str]], answers, questions, notes) -> list
                 skip_next = True
                 continue
             if value is None:
-                notes.append(f"第 {n}、{n + 1} 行可能是同一個發現，目前分開寫，請確認")
+                notes.append(f"第 {n} 行和第 {n + 1} 行可能是同一個發現，目前分開寫，請確認")
         out.append((n, text))
     return out
 
@@ -425,7 +459,7 @@ def _pieces(n: int, segment: str, answers, questions, notes) -> list[_Piece]:
     if surgery and parts:
         last = parts[-1]
         if _FOCAL.search(last) and not _STILL_THERE.search(last) and not _elsewhere(last, surgery):
-            q = Question(f"resected:{n}", "choice", f"第 {n} 行手術前面寫的病灶，目前仍有，還是已手術切除？", (n,),
+            q = Question(f"resected:{n}", "choice", "手術前面寫的病灶，目前仍有，還是已手術切除？", (n,),
                          (("present", "目前仍有"), ("resected", "已手術切除")))
             value = _answer(questions, q, answers)
             if value == "resected":
@@ -458,12 +492,16 @@ def _place(n: int, text: str, answers, questions, notes) -> _Piece:
     text = text.strip(" ,")
     lobes, sections = _lobes(text), _sections(text)
     if lobes:
-        if [s for s in sections if s != AIRWAYS]:
-            notes.append(f"第 {n} 行可能有不只一個部位的發現，已放在肺葉下，建議分開寫成兩行")
+        if mixed := [s for s in sections if s != AIRWAYS]:
+            names = "、".join(["肺", *(_SECTION_NAMES[s] for s in mixed)])
+            notes.append(f"第 {n} 行好像把幾個部位（{names}）的發現寫在一起，目前全部放在 {'/'.join(lobes)} 下面。"
+                         "如果是不同的發現，請各寫一行，再按「產生草稿」")
         return _Piece(n, text, lobes=lobes)
     if sections:
         if len(sections) > 1:
-            notes.append(f"第 {n} 行可能有不只一個部位的發現，請確認放的段落")
+            names = "、".join(_SECTION_NAMES[s] for s in sections)
+            notes.append(f"第 {n} 行好像把幾個部位（{names}）的發現寫在一起，目前全部放在「{_SECTION_NAMES[sections[0]]}」。"
+                         "如果是不同的發現，請各寫一行，再按「產生草稿」")
         return _Piece(n, text, section=sections[0])
     if _NECK.search(text):
         return _Piece(n, text)
@@ -475,7 +513,7 @@ def _place(n: int, text: str, answers, questions, notes) -> _Piece:
             choices = tuple((a, a) for a in LOBES.values() if side_of(a) == side.lower())
             number = sum(q.id.startswith(f"lobe:{n}.") for q in questions) + 1
             value = _answer(questions, Question(f"lobe:{n}.{number}", "multi",
-                                                f"第 {n} 行的肺部發現只寫了{'右' if side == 'Right' else '左'}側，在哪一葉？（選填）",
+                                                f"這個肺部發現只寫了{'右' if side == 'Right' else '左'}側，在哪一葉？（選填）",
                                                 (n,), choices), answers)
             if value:
                 return _Piece(n, text, lobes=tuple(value.split(",")))
@@ -485,13 +523,13 @@ def _place(n: int, text: str, answers, questions, notes) -> _Piece:
 
 
 def _ask_date(n: int, answers, questions, notes) -> str | None:
-    q = Question("cmp_date", "date", f"第 {n} 行有和舊片比較的描述，舊片日期是？（YYYY/MM/DD）", (n,))
+    q = Question("cmp_date", "date", "Comparison：上一次 CT 是哪一天？（不是這次檢查的日期）", (n,))
     value = answers.get("cmp_date")
     date = normalize_date(value) if value and value != SKIP else None
     error = "日期無法辨識，請寫成 YYYY/MM/DD" if value and value != SKIP and not date else None
     questions.append(replace(q, value=value, error=error))
     if date is None:
-        notes.append(f"第 {n} 行有和舊片比較的描述，但沒有舊片日期")
+        notes.append("Comparison：寫了和以前比較（例如 Stable），但沒有上一次 CT 的日期")
     return date
 
 

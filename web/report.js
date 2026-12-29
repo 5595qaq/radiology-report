@@ -17,6 +17,7 @@
   };
 
   let formatFields = {};      // 格式 → [{name, label}]（關鍵字沒有涵蓋、要另外填的欄位）
+  let sectionTitles = {};     // 統一格式的段落 key → 標題
   let formatInfo = {};        // 格式 → {id, name, example, phrases}（/api/report/options）
   const FORMAT_LINE = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/m;
   const UNIFIED = "U";         // 沒寫「格式:」時的統一格式（後端 app/keywords.py 的 UNIFIED）
@@ -230,6 +231,7 @@
   // ---------- 格式選擇與關鍵字寫法 ----------
 
   function renderOptions(options) {
+    sectionTitles = options.sections;
     formatInfo = {};
     formatFields = {};
     for (const f of options.formats) {
@@ -353,7 +355,7 @@
       return h;
     };
     for (const para of draft.result.paragraphs) {
-      nodes.push(heading(para.title || "Others", para.source));
+      nodes.push(heading(para.title || sectionTitles[para.section] || "Others", para.source));
       for (const s of para.sentences) nodes.push(...sentence(s.text, s.issues));
     }
     if (draft.result.impression.length) {
@@ -462,7 +464,7 @@
     if (seq !== composeSeq) return;  // 只用最新一次的結果
     composeOk = Boolean(data.text) && !(data.errors && data.errors.length);
     showList("report-errors", data.errors || []);
-    showList("report-warnings", [...carriedWarnings(format), ...(data.warnings || [])]);
+    showList("report-warnings", [...carriedWarnings(format), ...(data.warnings || []).map(quoteLines)]);
     const text = data.text || null;
     if (text && edited && text !== composedText) {
       pendingText = text;              // 醫師改過報告：不直接蓋掉，讓醫師決定（決定前不能複製）
@@ -474,6 +476,16 @@
       setReport(text);
     }
     updateCopy();
+  }
+
+  // 提醒中的「第 n 行」換成醫師寫的那一行，不必數行號（只在瀏覽器內，伺服器不回填輸入內容）
+  function quoteLines(text) {
+    const lines = draft ? draft.keywords.split(/\r\n|\r|\n/) : [];
+    return text.replace(/第 (\d+) 行/g, (whole, n) => {
+      const line = (lines[n - 1] || "").trim();
+      if (!line) return whole;
+      return `「${line.length > 40 ? `${line.slice(0, 40)}…` : line}」`;
+    });
   }
 
   function setReport(text) {

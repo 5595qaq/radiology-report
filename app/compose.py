@@ -66,7 +66,7 @@ FORMAT_EXAMPLES = {
     "D": "RML: dense nodule 3.5mm\nrec: follow up 12m",
     "E": "RUL: consolidation with air bronchogram\nLLL: bronchiectasis\nother: coronary artery calcification\n"
          "other: internal fixation plate, L clavicle",
-    "U": "non-contrast\nCMP: 2023/12/18\nStable GGO 4 mm in LUL\nBilateral bronchiectasis\nNo cardiomegaly\n"
+    "U": "non-contrast\nComparison: 2023/12/18\nStable GGO 4 mm in LUL\nBilateral bronchiectasis\nNo cardiomegaly\n"
          "S/P vertebroplasty of T12\nf/u 3m",
 }
 
@@ -156,6 +156,7 @@ def options() -> dict:
                                  "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],
+        "sections": {s.key: s.title for s in FORMATS[UNIFIED].sections},
         "lobes": [{"abbr": k, "name": v} for k, v in LOBE_NAMES.items()],
     }
 
@@ -258,7 +259,7 @@ def _all_normal_impression(fmt: Format, fields: dict[str, str], has_form: bool) 
     lines = [purpose["text"].format(symptom=symptom)]
     if "cmp_date" in fields and fmt.all_normal_compared:
         lines.append(fmt.all_normal_compared.format(cmp_date=fields["cmp_date"]))
-        warnings.append("有 CMP，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
+        warnings.append("有 Comparison 日期，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
     return "\n".join(lines), warnings   # 同一條、不編號
 
 
@@ -319,8 +320,8 @@ def compose(req: ComposeRequest) -> ReportResult:
                 sections[s.key] = "\n".join([*texts, *([sections[s.key]] if s.key in sections else [])])
         replaced = [s.title for s in fmt.sections if s.key in sections and s.normal]
         if replaced:
-            warnings.append(f"{fmt.label} 的異常寫進{''.join(f'「{t}」' for t in replaced)}，"
-                            "未印該段的正常句，請確認其餘正常的部分")
+            warnings.append(f"{'、'.join(replaced)} 有異常，所以沒有印{'這幾段' if len(replaced) > 1 else '這一段'}的正常句。"
+                            "其他部分如果正常、想寫進報告，請自己加一行，例如 No consolidation")
 
     if fmt.purposes and fields.get("purpose", next(iter(fmt.purposes))) not in fmt.purposes:
         errors.append("檢查目的不正確，請重新選擇")

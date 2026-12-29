@@ -72,7 +72,7 @@ def test_abnormal_layout_lobes_under_lungs():
                          "Another imaging study may be warranted in 3 months.")
     assert "\n" not in text.replace("\r\n", "")
     assert not any("沒有輸入任何異常" in w for w in result.warnings)
-    assert any("統一格式" in w and "Lungs" in w for w in result.warnings)
+    assert any("Lungs 有異常" in w and "沒有印這一段的正常句" in w for w in result.warnings)
     assert not any("格式 U" in w for w in result.warnings)
 
 
@@ -291,7 +291,7 @@ def test_chest_surgery_follow_up_adds_postsurgical_sentence():
     result = draft("", fields=fields)
     assert f"Lungs:\r\n{POST_OP}\r\nNo suspicious pulmonary nodule or mass. No consolidation.\r\n" in result.text
     assert any("術後變化" in w for w in result.warnings)
-    assert not any("未印該段的正常句" in w for w in result.warnings)
+    assert not any("沒有印這" in w for w in result.warnings)
     # 其他檢查目的、有輸入異常、附勾選表時都不寫
     assert POST_OP not in draft("", fields={"purpose": "follow_up"}).text
     assert POST_OP not in draft("other: coronary artery calcification\n", fields=fields).text

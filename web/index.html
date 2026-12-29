@@ -29,11 +29,11 @@
         <ul>
           <li>直接寫發現和部位，例如 <code>Stable calcified nodules in LUL</code>、<code>No cardiomegaly</code>、<code>S/P vertebroplasty of T12</code>；一行寫一個發現，系統會放進對應的段落</li>
           <li>有沒有打顯影劑可以直接寫 <code>non-contrast</code> 或 <code>with contrast</code>，沒寫會提問</li>
-          <li>有和舊片比較時，寫舊片日期：<code>CMP: 2023/12/18</code></li>
+          <li>寫了和以前比較（例如 Stable）時，加上一次 CT 的日期：<code>Comparison: 2023/12/18</code></li>
         </ul>
         <p class="hint">也可以用下面「名稱: 內容」的寫法，自己指定位置：</p>
         <table>
-          <tr><th>CMP</th><td>比較的舊片日期</td><td><code>CMP: 2023/12/18</code></td></tr>
+          <tr><th>Comparison</th><td>上一次 CT 的日期（也可以寫 CMP）</td><td><code>Comparison: 2023/12/18</code></td></tr>
           <tr><th>肺葉</th><td><span id="lobe-list"></span><br>一行可寫多個（<code>RML/RLL</code>）；內容以逗號分開；<code>prev 35mm</code> 是舊片大小；<code>R/O</code>（或 c/r/o、rule out、DDx、D/D、differential）後面以逗號接的診斷整段算一項，例如 <code>R/O infection, inflammation or metastasis</code>；遇到分號、大小、<code>prev</code> 或 <code>stable</code>、<code>new</code>、<code>increased</code> 這類狀態詞就結束</td>
               <td><code>LLL: part solid nodule 16.3mm, prev 35mm, response</code></td></tr>
           <tr><th>other</th><td>肺以外的發現，一行寫一個發現；不同的發現要分開寫成多行。寫在同一行會被當成同一項，Impression 也會寫成同一條（例如兩個無關的發現被 with 連起來）</td><td><code>other: coronary artery calcification</code><br><code>other: internal fixation plate, L clavicle</code></td></tr>

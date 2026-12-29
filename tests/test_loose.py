@@ -124,6 +124,34 @@ def test_one_line_with_several_findings(line, count):
     assert len(parsed.findings) + len(parsed.other) == count
 
 
+RUN_ON = "Stable GGO 4 mm in LUL Bilateral bronchiectasis No cardiomegaly S/P vertebroplasty of T12"
+
+
+def test_findings_run_together_on_one_line_are_split():
+    """使用者實際貼上的輸入：四個發現連在同一行，沒有標點。"""
+    interp = interpret(f"non-contrast\n\n{RUN_ON}\nf/u 3m")
+    parsed = interp.parsed
+    assert [f.lobes for f in parsed.findings] == [("LUL",)] and parsed.findings[0].items == ("GGO 4 mm", "stable")
+    assert [(p.section, p.title) for p in parsed.places] == [("lungs", "Both Lungs"), ("chest_wall_bones", None)]
+    assert [n.text for n in interp.negatives] == ["No cardiomegaly."] and parsed.rec_months == "3"
+    assert any("第 3 行寫了 4 個發現" in n for n in interp.notes)
+    assert not any("連在一起" in n for n in interp.notes)
+
+
+@pytest.mark.parametrize("line", [
+    "RUL nodule S/P wedge resection", "Nodules post Rt VATS wedge resection", "Bronchiectasis in the Right lung",
+    "GGO in RUL Stable", "Nodule in RUL with Mild emphysema", "Bilateral Multiple nodules",
+])
+def test_capital_letters_do_not_split_one_finding(line):
+    parsed = interpret(line).parsed
+    assert len(parsed.findings) + len(parsed.other) == 1
+
+
+def test_mixed_line_reminder_says_what_and_how():
+    notes = interpret("RUL nodule with rib fracture").notes
+    assert any("肺、骨頭與胸壁" in n and "RUL" in n and "各寫一行" in n for n in notes)
+
+
 # ---------- 否定句 ----------
 
 def test_negative_without_normal_sentence_is_added():
@@ -189,6 +217,23 @@ def test_resected_question(line, asked):
 ])
 def test_comparison_date_question(text, asked):
     assert ("cmp_date" in [q.id for q in interpret(text).questions]) == asked
+
+
+@pytest.mark.parametrize("line", ["Comparison: 2023/12/18", "comparison：2023/12/18", "Comparison: CT chest dated 2023/12/18",
+                                  "CMP: 2023/12/18", "Comparison 2023/12/18"])
+def test_comparison_can_be_written_directly(line):
+    parsed = interpret(f"Stable nodule in LUL\n{line}").parsed
+    assert parsed.errors == () and parsed.cmp_date == "2023/12/18" and parsed.other == ()
+
+
+def test_comparison_without_valid_date_is_an_error():
+    assert "比較日期無法辨識" in interpret("Comparison: 2023/12").parsed.errors[0]
+
+
+def test_comparison_question_uses_the_report_heading():
+    interp = interpret("Stable nodule in LUL")
+    assert interp.questions[0].text.startswith("Comparison：") and "第" not in interp.questions[0].text
+    assert any(n.startswith("Comparison：") for n in interp.notes)
 
 
 def test_invalid_comparison_date_is_reported():

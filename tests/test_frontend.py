@@ -219,6 +219,13 @@ def test_report_contrast_choice_has_no_default():
     assert 'option("radio", c.value, c.label, q.value === c.value)' in choices
 
 
+def test_report_warnings_quote_the_line_instead_of_its_number():
+    """醫師不必數行號：提醒中的「第 n 行」在瀏覽器換成那一行的文字（伺服器不回填輸入內容）。"""
+    code = report_js()
+    compose = code[code.index("async function compose()"):code.index("function setReport(")]
+    assert "(data.warnings || []).map(quoteLines)" in compose
+
+
 def test_report_forgets_answers_for_next_report():
     """換下一份時清掉答案與顯影劑、檢查目的，重新提問，避免用到上一位病人的。"""
     code = report_js()
