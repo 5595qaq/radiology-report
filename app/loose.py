@@ -56,12 +56,13 @@ _SECTIONS = [  # 依序比對；一行可屬多個部位
 ]
 _NECK = re.compile(r"\bthyroid\w*", _I)                     # 沒有對應段落，直接放 Others，不必提醒
 
-# 單寫 wedge 也是楔形切除（s/p RUL wedge）；wedge deformity、T12 wedge 是脊椎，wedge-shaped 是形狀
-_WEDGE = (r"\bwedge\s+(?:resect|excis|biops)\w*|(?<!\b[CTL][0-9]\s)(?<!\b[CTL][0-9]{2}\s)\bwedge"
-          r"(?=\s*(?:$|[,;.)/&+]|(?:and|in|on|for|with|x|of|at)\b|[0-9]))(?!\s+(?:of|at|in)\s+(?:the\s+)?(?:[CTL][0-9]|vertebra|spin|thoracic|lumbar))")
-_LUNG_SURGERY = re.compile(_WEDGE + r"|\bVATS\b|\bthoracotom\w*|\blobectom\w*|\bsegmentectom\w*|\bpneumonectom\w*", _I)
+_LUNG_SURGERY = re.compile(r"\bVATS\b|\bthoracotom\w*|\bwedge\s+resect\w*|\blobectom\w*|\bsegmentectom\w*|\bpneumonectom\w*", _I)
 _SURGERY = re.compile(_LUNG_SURGERY.pattern + r"|\bresect\w*|\bsurg\w*|\boperat\w*|\bop\b|\bstitch\w*|\bsutur\w*|\bstaple\w*", _I)
 _AFTER = re.compile(r"\b(?:s/p|status[- ]post|post|after|following)\s+", _I)
+# 單寫 wedge（s/p RUL wedge）；wedge-shaped、wedge in shape、wedge deformity 等是形狀或脊椎，不是手術
+_BARE_WEDGE = re.compile(r"\bwedge\b(?![\s-]*(?:in\s+|of\s+)?(?:shap|like|config|morpholog|appearance|margin|deform|compress|fractur|collaps|opaci|densit"
+                         r"|consolid|infarct|infiltrat|atelecta|defect|area))", _I)
+_WEDGE_BREAK = re.compile(r"[,;&]|\b(?:and|with)\b|" + _AFTER.pattern, _I)
 # 切除與否有兩種意思的只有局部病灶；支氣管擴張這類不會問
 _FOCAL = re.compile(r"\b(?:micro)?nodul\w*|\bmass(?:es)?\b|\btumou?rs?\b|\blesions?\b|\bGG[ON]s?\b|\bcancers?\b|\w*carcinoma\w*", _I)
 _STILL_THERE = re.compile(r"\brecur\w*|\bresidual\b|\bnew(?:ly)?\b|\bstable\b|\bunchanged\b|\b(?:in|de)creas\w*|\bprogress\w*", _I)
@@ -249,6 +250,25 @@ def _sections(text: str) -> list[str]:
     return [key for key, pattern in _SECTIONS if pattern.search(text)]
 
 
+def _wedge(text: str) -> re.Match | None:
+    """單寫的 wedge 是肺部楔形切除；同一個子句寫到脊椎、肝腎或甲狀腺（T12 vertebral wedge、liver wedge）就不是。"""
+    for m in _BARE_WEDGE.finditer(text):
+        start = max((b.end() for b in _WEDGE_BREAK.finditer(text) if b.end() <= m.start()), default=0)
+        after = _WEDGE_BREAK.search(text, m.end())
+        clause = text[start:after.start() if after else len(text)]
+        if not {BONES, ABDOMEN} & set(_sections(clause)) and not _NECK.search(clause):
+            return m
+    return None
+
+
+def _is_lung_surgery(text: str) -> bool:
+    return bool(_LUNG_SURGERY.search(text) or _wedge(text))
+
+
+def _is_surgery(text: str) -> bool:
+    return bool(_SURGERY.search(text) or _wedge(text))
+
+
 def _lobes(text: str) -> tuple[str, ...]:
     found = find_lobes(text)
     return tuple(name for name in LOBES.values() if name in found)
@@ -267,7 +287,7 @@ def _located(text: str) -> bool:
 
 def _has_finding(text: str) -> bool:
     """有寫是什麼發現；只有部位（left lung）或開頭的形容詞（Enlarged mediastinal）不算。"""
-    return bool(_FINDING_WORD.search(_LUNG_WORD.sub(" ", _ADJECTIVE_FIRST.sub(" ", text))))
+    return bool(_FINDING_WORD.search(_LUNG_WORD.sub(" ", _ADJECTIVE_FIRST.sub(" ", text))) or _wedge(text))
 
 
 def _complete(text: str) -> bool:
@@ -314,8 +334,8 @@ def _separate(left: str, sep: str, right: str) -> bool:
         return False
     if sep == "with":                           # S/P RUL lobectomy with left rib fracture；其他的 with 是在描述同一個發現
         after = _AFTER.search(left)
-        return bool(after and re.search(_SURGERY.pattern + r"|\w+(?:plasty|ectomy)\b", left[after.end():], _I)
-                    and _complete(right) and not _SURGERY.search(right))
+        return bool(after and (_is_surgery(left[after.end():]) or re.search(r"\w+(?:plasty|ectomy)\b", left[after.end():], _I))
+                    and _complete(right) and not _is_surgery(right))
     if _in_differential(left) and not (_NEGATIVE.match(right) or _SIZE.search(right) or _AFTER.match(right) or _lobes(right)):
         return False                            # R/O TB, left pleural effusion or metastasis：都是鑑別診斷
     if not sep and _OWN_LEVEL.search(left) and re.match(r"(?:(?:compression|wedge|burst)\s+)?(?:fracture|deformit)", right, _I):
@@ -336,14 +356,14 @@ def _separate(left: str, sep: str, right: str) -> bool:
         return _surely_positive(left, sep, right)
     if re.search(r"\binva\w*|\babut\w*|\bextend\w*|\bextension\b|\bretract\w*", right, _I):
         return False
-    if _AFTER.match(right) and _LUNG_SURGERY.search(right):    # 病灶後面的肺部手術留在同一項，才能問「切除了沒」
+    if _AFTER.match(right) and _is_lung_surgery(right):    # 病灶後面的肺部手術留在同一項，才能問「切除了沒」
         return not _FOCAL.search(left)
     if not sep:
         return _complete(left) and _complete(right)
     r_sec = _sections(right) or _NECK.findall(right)
     if r_sec and not _lobes(right) and _sections(left) != r_sec and _located(left):
         return True
-    where, finding = _PLACE_WORD.search(right), _FINDING_WORD.search(right)
+    where, finding = _PLACE_WORD.search(right), _FINDING_WORD.search(right) or _wedge(right)
     if not where:
         return False
     return where.start() < finding.start() or _located(left)   # RUL nodule：部位寫在前面，只修飾自己
@@ -375,7 +395,7 @@ def _surely_positive(left: str, sep: str, right: str) -> bool:
 def _surgery_clause(text: str) -> tuple[str, str]:
     """（病灶部分, 手術部分）；「nodules post Rt VATS …」拆在 post 之前。"""
     for m in _AFTER.finditer(text):
-        if _SURGERY.search(text[m.end():]):
+        if _is_surgery(text[m.end():]):
             return text[:m.start()].strip(" ,"), text[m.start():].strip(" ,")
     return text, ""
 
@@ -475,7 +495,7 @@ def _extract(n: int, text: str, found: _Extracted, keyed: bool = False) -> str:
         # previous 2020/01/05 RUL lobectomy 是手術日期
         if re.match(r"prior|previous", m.group(), _I) and not re.search(r"\b(?:CT|study|exam|scan)\b", m.group(), _I):
             clause = re.split(r"[,;]", m.string[m.end():])[0]
-            if re.search(r"(?:\bs/p|\bstatus\s+post|\bpost|\bop)\s*$", m.string[:m.start()], _I) or _SURGERY.search(clause):
+            if re.search(r"(?:\bs/p|\bstatus\s+post|\bpost|\bop)\s*$", m.string[:m.start()], _I) or _is_surgery(clause):
                 return m.group()
         value = _to_date(m.group(1))
         if value is None:
@@ -627,7 +647,7 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     for n, key, segment in positives:
         others = (s for m, k, s in positives if m == n and k != key)
         pieces += _pieces(n, key, segment, answers, questions, notes,
-                          only_surgery=not any(_SURGERY.search(s) for s in others))
+                          only_surgery=not any(_is_surgery(s) for s in others))
 
     compared = next((n for n, text in sorted([*strict_parts, *((p.line, p.text) for p in pieces)]) if _COMPARISON.search(text)), None)
     if cmp_date is None and (compared or found.bad_date):
@@ -829,13 +849,13 @@ _SURGERY_FILLER = re.compile(r"\b(?:s/p|status|post|after|following|prior|previo
 def _elsewhere(lesion: str, surgery: str) -> bool:
     """病灶和手術的肺葉都有寫而且不同（LUL nodule s/p RUL lobectomy）：病灶一定還在，不必問。"""
     a, b = set(_lobes(lesion)), set(_lobes(surgery))
-    if not a and _LUNG_SURGERY.search(surgery) and (_NECK.search(lesion) or set(_sections(lesion)) & {BONES, HEART, ABDOMEN}):
+    if not a and _is_lung_surgery(surgery) and (_NECK.search(lesion) or set(_sections(lesion)) & {BONES, HEART, ABDOMEN}):
         return True                             # Thyroid nodule s/p RUL lobectomy
     return bool(a and b and not a & b)
 
 
 def _place_surgery(n: int, key: str, text: str, answers, questions, notes) -> _Piece:
-    if not _LUNG_SURGERY.search(text) and _sections(text):
+    if not _is_lung_surgery(text) and _sections(text):
         return _place(n, key, text, answers, questions, notes)
     return _Piece(n, text, section=LUNGS, surgery=True)
 
@@ -863,7 +883,7 @@ def _place(n: int, key: str, text: str, answers, questions, notes, ask_lobe: boo
     if _NECK.search(text):
         return _Piece(n, text)
     side = _side(text)
-    if _SURGERY.search(text) and not _LUNG.search(text):
+    if _is_surgery(text) and not _LUNG.search(text):
         return _Piece(n, text, section=LUNGS, surgery=True)
     if _LUNG.search(text):
         if ask_lobe and side in ("Right", "Left"):
