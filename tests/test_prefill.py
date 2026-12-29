@@ -295,3 +295,89 @@ def test_api_does_not_log_content(caplog):
         client.post("/api/lung-form/prefill", json={"text": "RUL mass 9.87 cm SENTINEL_1234"})
         client.post("/api/lung-form/prefill", json={"text": "SENTINEL_1234: x"})
     assert "SENTINEL_1234" not in caplog.text and "9.87" not in caplog.text
+
+
+# ---------- 醫師逐項確認看不懂的發現 ----------
+
+STAGEABLE = "RUL lung cancer 3.2 cm\nNo lymphadenopathy\nNo distant metastasis"
+STAGED = {"t": ["T2a"], "n": ["N0"], "m": ["M0"]}
+
+
+def stage(result):
+    return {k: result.form[k] for k in ("t", "n", "m")}
+
+
+def review(text, value="unrelated"):
+    """每一項看不懂的發現都回答 value。"""
+    return prefill(text, reviews={u.id: value for u in prefill(text).unclear})
+
+
+def test_understood_input_has_nothing_to_review():
+    assert prefill(f"{STAGEABLE}\nEmphysema\nRenal cyst").unclear == ()
+
+
+@pytest.mark.parametrize("finding", ["Hiatal hernia", "Pleural thickening", "S/P port-A", "Pneumonia", "LLL atelectasis",
+                                     "Liver nodule", "LLL nodule 8 mm"])
+def test_unrelated_finding_no_longer_blocks(finding):
+    text = f"{STAGEABLE}\n{finding}"
+    before = prefill(text)
+    assert [u.can_dismiss for u in before.unclear] == [True]
+    assert stage(before) != STAGED
+    after = review(text)
+    assert stage(after) == STAGED
+    assert after.form["location"] == ["RUL"]
+    assert [u.value for u in after.unclear] == ["unrelated"]      # 還列出來，醫師可以改答案
+
+
+def test_related_finding_still_blocks():
+    text = f"{STAGEABLE}\nHiatal hernia"
+    result = review(text, "related")
+    assert stage(result) == {"t": [], "n": [], "m": []}
+    assert [u.value for u in result.unclear] == ["related"]
+
+
+def test_every_unclear_finding_must_be_confirmed():
+    text = f"{STAGEABLE}\nHiatal hernia\nPleural thickening"
+    first, second = prefill(text).unclear
+    assert "hernia" in first.text.lower() and "thickening" in second.text.lower()
+    assert stage(prefill(text, reviews={first.id: "unrelated"})) == {"t": [], "n": [], "m": []}
+    assert stage(review(text)) == STAGED
+
+
+@pytest.mark.parametrize("finding", ["Possible liver metastasis", "Thyroid malignancy", "Chest wall invasion", "Necrotic mediastinal LN 2 cm"])
+def test_staging_words_cannot_be_dismissed(finding):
+    """寫到轉移、惡性、侵犯、淋巴結的不能略過，送了答案也不採用。"""
+    text = f"{STAGEABLE}\n{finding}"
+    assert [u.can_dismiss for u in prefill(text).unclear] == [False]
+    assert stage(review(text)) == stage(prefill(text)) != STAGED
+
+
+def test_review_does_not_choose_the_primary():
+    """看不出哪個是原發病灶時，不能靠略過病灶決定。"""
+    text = "RUL mass 3 cm\nLLL nodule 8 mm\nHiatal hernia"
+    assert ["hernia" in u.text.lower() for u in prefill(text).unclear] == [True]
+    assert review(text).form["location"] == []
+
+
+def test_review_does_not_invent_n0_or_m0():
+    result = review("RUL lung cancer 3.2 cm\nHiatal hernia")
+    assert stage(result) == {"t": ["T2a"], "n": [], "m": []}
+
+
+def test_old_review_does_not_apply_to_another_finding():
+    old = {u.id: "unrelated" for u in prefill(f"{STAGEABLE}\nHiatal hernia").unclear}
+    assert stage(prefill(f"{STAGEABLE}\nPleural thickening", reviews=old)) == {"t": [], "n": [], "m": []}
+
+
+def test_same_words_in_another_lobe_are_reviewed_separately():
+    ids = {u.id for u in prefill(f"{STAGEABLE}\nRML: opacity\nLLL: opacity").unclear}
+    assert len(ids) == 2
+
+
+def test_api_review():
+    body = {"text": f"{STAGEABLE}\nHiatal hernia"}
+    item = client.post("/api/lung-form/prefill", json=body).json()["unclear"][0]
+    assert item["can_dismiss"] and item["value"] is None
+    data = client.post("/api/lung-form/prefill", json={**body, "reviews": {item["id"]: "unrelated"}}).json()
+    assert data["form"]["t"] == ["T2a"] and data["unclear"][0]["value"] == "unrelated"
+    assert client.post("/api/lung-form/prefill", json={**body, "reviews": {item["id"]: "maybe"}}).status_code == 422
