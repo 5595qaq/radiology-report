@@ -347,6 +347,19 @@ def test_t4_invasion_ticked_asks_to_confirm_no_mediastinal_mass(t, flagged):
     assert all(lines[i.line - 1] == MEDIASTINUM for i in hits)
 
 
+@pytest.mark.parametrize("word", ["lung ", "liver ", "mass mediastinal "])
+def test_organ_patterns_are_fast_on_very_long_lines(word):
+    """單行接近輸入上限（2 萬字）時，矛盾提醒的比對不可拖慢檢查。"""
+    from time import perf_counter
+
+    from app.report_checks import _ORGANS
+    text = (word * 5000)[:19000]
+    start = perf_counter()
+    for _, abnormal, negated, _ in _ORGANS:
+        abnormal.search(text), negated.search(text)
+    assert perf_counter() - start < 2
+
+
 def test_heading_of_three_lobes_is_not_flagged():
     text = draft("LUL: nodule 5mm\nRUL/RML/RLL: multiple nodules\n").text
     assert "Right Upper Lobe, Right Middle Lobe, Right Lower Lobe:" in text

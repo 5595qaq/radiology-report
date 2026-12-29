@@ -265,7 +265,7 @@ _ORGANS = [
                 rf"|\b(?:meta|metasta\w*|lesions?)\s+(?:in|of|at|to|involving)\s+(?:(?!near\b|abutting\b|adjacent\b)[\w-]+\s+){{0,4}}?{_BONE}\b", _I),
      re.compile(r"\b(?:osseous|bones?|bony)\b|\bfractures?\b", _I), None),
     # 以下配合統一格式（config/formats/U.yaml）的正常句
-    ("肺部", re.compile(r"(?=.*\b(?:lungs?|pulmonary|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
+    ("肺部", re.compile(r"^(?=.*\b(?:lungs?|pulmonary|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
                       r"|infiltrat\w*|ggos?|emphysema\w*|fibrosis|cavit\w*|metasta\w*)\b", _I),
      re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I), None),
     ("肋膜增厚或結節", re.compile(r"\bpleural(?:[\s-]+based)?\s+(?:thickening|nodul\w*|plaques?|mass(?:es)?|lesions?)|\bthickened\s+pleura"
@@ -288,7 +288,7 @@ _ORGANS = [
      re.compile(r"\bmediastinal\s+mass", _I), None),
     ("主動脈瘤", re.compile(r"^(?!(?=.*\babdominal\b)(?!.*\b(?:thoracic|ascending|arch|descending|root)\b))(?=.*\baort\w*).*\b(?:aneurysm\w*|dilat\w*|ectasia)", _I),
      re.compile(r"\baortic\s+aneurysm", _I), None),
-    ("肝臟或腎上腺", re.compile(r"(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
+    ("肝臟或腎上腺", re.compile(r"^(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
                             r"|metasta\w*|adenomas?|hemangiomas?)\b|\bhepatoma\b", _I),
      re.compile(r"\bfocal\s+lesion\b.*\b(?:liver|adrenal)", _I), None),
     ("胸壁", re.compile(r"\bchest\s+wall\s+(?:invasion|mass\w*|lesion\w*|tumou?r\w*)|\brib\s+(?:destruction|erosion|fracture)\w*", _I),
