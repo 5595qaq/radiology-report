@@ -344,12 +344,21 @@ def test_every_unclear_finding_must_be_confirmed():
     assert stage(review(text)) == STAGED
 
 
-@pytest.mark.parametrize("finding", ["Possible liver metastasis", "Thyroid malignancy", "Chest wall invasion", "Necrotic mediastinal LN 2 cm"])
+@pytest.mark.parametrize("finding", ["Possible liver metastasis", "Thyroid malignancy", "Chest wall invasion", "Necrotic mediastinal LN 2 cm",
+                                     "Tumor encasing SVC", "Rib destruction", "Phrenic nerve palsy", "SVC syndrome", "Horner syndrome",
+                                     "Right brachial plexus encroachment", "Bronchial cutoff", "Mediastinal mass", "Hilar mass",
+                                     "RLL satellite nodule", "RML collapse"])
 def test_staging_words_cannot_be_dismissed(finding):
     """寫到轉移、惡性、侵犯、淋巴結的不能略過，送了答案也不採用。"""
     text = f"{STAGEABLE}\n{finding}"
     assert [u.can_dismiss for u in prefill(text).unclear] == [False]
     assert stage(review(text)) == stage(prefill(text)) != STAGED
+
+
+def test_dismissed_effusion_keeps_the_malignant_reminder():
+    result = review(f"{STAGEABLE}\nModerate right pleural effusion")
+    assert result.form["m"] == ["M0"]
+    assert any(n.field == "m" and "惡性積液" in n.text for n in result.notes)
 
 
 def test_review_does_not_choose_the_primary():

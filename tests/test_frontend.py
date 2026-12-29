@@ -341,6 +341,16 @@ def test_review_answers_are_sent_and_forgotten_for_next_patient():
     assert "delete reviews[id]" in code[code.index("function forgetAnswers()"):code.index("function isNextReport(")]
 
 
+def test_review_can_be_answered_again_after_failure_and_is_cleared_with_the_form():
+    code = report_js()
+    body = code[code.index("async function prefillAndCompose()"):code.index("function showNotes(")]
+    assert "restoreReview()" in body
+    clear = code[code.index('el("clear").addEventListener'):code.index('el("goto-lung")')]
+    assert "forgetReviews()" in clear
+    revise = code[code.index('el("mode-revise").addEventListener'):code.index('el("clear").addEventListener')]
+    assert "showReview([])" in revise
+
+
 def test_manual_ticks_forgotten_for_next_patient():
     """複製後或全部清除後，手動勾選不沿用到下一位病人。"""
     code = report_js()

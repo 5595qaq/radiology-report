@@ -45,6 +45,7 @@
   const manualGroups = new Set();
   const copiedGroups = new Set();   // 複製前手動改的：下一次「產生草稿」起不再沿用
   const reviews = {};         // 看不懂的發現（id → unrelated／related），由醫師確認，每次一起送出
+  let reviewItems = [];       // 伺服器最近一次列出的項目
   let reviewShown = "";       // 目前列出的項目；沒變就不重畫，鍵盤焦點才不會跑掉
   let prefillSeq = 0;
   let prefilling = false;     // 自動勾選的結果回來前不能複製
@@ -231,7 +232,12 @@
     for (const id of Object.keys(answers)) delete answers[id];
     for (const f of Object.values(formatFields).flat()) if (f.asked) delete fieldValues[f.name];
     questions = [];
+    forgetReviews();
+  }
+
+  function forgetReviews() {
     for (const id of Object.keys(reviews)) delete reviews[id];
+    showReview([]);
   }
 
   function isNextReport(keywords) {
@@ -495,7 +501,8 @@
       ...(dropped.some((g) => !manualGroups.has(g)) ? [{ text: STAGE_NOTE, filled: false }] : []),
       ...notes,
     ]);
-    if (data.unclear) showReview(data.unclear);   // 連線失敗時留著，醫師可以再按一次
+    if (data.unclear) showReview(data.unclear);
+    else restoreReview();
     compose();
   }
 
@@ -523,6 +530,7 @@
 
   // 看不懂的發現逐項請醫師確認；規則只略過確認「與分期無關」的，分期仍由後端規則決定
   function showReview(items) {
+    reviewItems = items;
     const box = el("prefill-review");
     const shown = JSON.stringify(items.map((u) => [u.id, u.value]));
     box.hidden = items.length === 0;
@@ -533,6 +541,14 @@
     hint.textContent = "系統看不懂以下發現，請逐項確認是否與肺癌分期有關（確認無關前，不會自動勾選受影響的 T、N、M）：";
     box.replaceChildren(...(items.length ? [hint] : []), ...items.map(renderReview));
     if (focused && el(focused)) el(focused).focus();
+  }
+
+  // 連線失敗：答案沒有生效，畫面回到伺服器最近一次的狀態，醫師可以再按一次
+  function restoreReview() {
+    for (const id of Object.keys(reviews)) delete reviews[id];
+    for (const u of reviewItems) if (u.value) reviews[u.id] = u.value;
+    reviewShown = "";
+    showReview(reviewItems);
   }
 
   function renderReview(u) {
@@ -832,8 +848,8 @@
     });
     el("copy").addEventListener("click", markFormCopied);     // 勾選表分頁自己的複製
     document.addEventListener("original-loaded", forgetManual);   // 讀入成功才算，失敗時勾選沒變   // 勾選換成原勾選表的內容
-    el("mode-revise").addEventListener("click", recomposeForm);
-    el("clear").addEventListener("click", () => { forgetManual(); showNotes([]); recomposeForm(); });
+    el("mode-revise").addEventListener("click", () => { showReview([]); recomposeForm(); });
+    el("clear").addEventListener("click", () => { forgetManual(); forgetReviews(); showNotes([]); recomposeForm(); });
     el("goto-lung").addEventListener("click", () => showApp("lung"));
     el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);
