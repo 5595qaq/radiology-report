@@ -117,10 +117,25 @@ def test_lobe_question_offers_the_surgery_site_without_choosing_it():
     "Rt lung nodules s/p RUL lobectomy",                  # 整葉切除：病灶不會還在那一葉
     "Rt lung nodules s/p LUL wedge resection",            # 手術在另一側
     "Rt lung nodules s/p Rt VATS",                        # 手術沒寫肺葉
+    "Rt lung nodules s/p RUL wedge resection, no recurrence in RLL",    # 後面的肺葉不是手術部位
+    "Rt lung nodules s/p RUL wedge resection, largest in RLL",
+    "Rt lung nodules after RUL wedge resection for RLL cancer",
+    "Rt lung nodules s/p VATS resection of right upper lobe",           # 沒寫 wedge：可能整葉切除
+    "Rt lung nodules s/p VATS with RUL resection",
+    "Rt lung nodules s/p RUL wedge resection and RML wedge",
+    "Rt lung nodules s/p RUL wedge resection and RML wedge resection",  # 同一行有兩個手術，只看得到一個
+    "Rt lung nodules s/p RUL/RML wedge resection and RLL segmentectomy",
 ])
 def test_no_surgery_site_choice_when_it_cannot_apply(line):
     q = lobe_question(line)
     assert q.quick is None and "手術" not in q.text
+
+
+@pytest.mark.parametrize("surgery, lobes", [
+    ("s/p RUL wedge resection", "RUL"), ("post Rt VATS wedge resection of right middle lobe in 2023", "RML"),
+    ("status post RLL segmentectomy", "RLL"), ("s/p Rt VATS RUL/RML wedge resections", "RUL,RML")])
+def test_clear_sublobar_surgery_is_offered(surgery, lobes):
+    assert lobe_question(f"Rt lung nodules {surgery}").quick[0] == lobes
 
 
 def test_lobe_question_without_surgery_is_unchanged():

@@ -620,7 +620,11 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         if rest:
             positives.append((n, key, rest))
     positives = _join_lines(positives, answers, questions, notes)
-    pieces = [p for n, key, segment in positives for p in _pieces(n, key, segment, answers, questions, notes)]
+    pieces: list[_Piece] = []
+    for n, key, segment in positives:
+        others = (s for m, k, s in positives if m == n and k != key)
+        pieces += _pieces(n, key, segment, answers, questions, notes,
+                          only_surgery=not any(_SURGERY.search(s) or re.search(r"\bwedge\b", s, _I) for s in others))
 
     compared = next((n for n, text in sorted([*strict_parts, *((p.line, p.text) for p in pieces)]) if _COMPARISON.search(text)), None)
     if cmp_date is None and (compared or found.bad_date):
@@ -783,7 +787,8 @@ def _join_lines(items: list[tuple[int, str, str]], answers, questions, notes) ->
     return out
 
 
-def _pieces(n: int, key: str, segment: str, answers, questions, notes) -> list[_Piece]:
+def _pieces(n: int, key: str, segment: str, answers, questions, notes, only_surgery: bool = True) -> list[_Piece]:
+    """only_surgery：同一行的其他發現沒有另一個手術；有的話手術部位不完整，不拿來當選項。"""
     lesion, surgery = _surgery_clause(segment)
     out: list[_Piece] = []
     parts = _split_findings(lesion) if lesion else []
@@ -803,14 +808,19 @@ def _pieces(n: int, key: str, segment: str, answers, questions, notes) -> list[_
                 raw.text, raw.raw = f"{last} {surgery}", True
                 return [*(_place(n, f"{key}-{i}", p, answers, questions, notes) for i, p in enumerate(parts)), raw]
     # 手術緊接在最後一個發現後面，手術部位只提供給那一個
-    out += [_place(n, f"{key}-{i}", p, answers, questions, notes, surgery=surgery if i == len(parts) - 1 else "")
+    out += [_place(n, f"{key}-{i}", p, answers, questions, notes,
+                  surgery=surgery if only_surgery and i == len(parts) - 1 else "")
             for i, p in enumerate(parts)]
     if surgery:
         out.append(_place_surgery(n, f"{key}-s", surgery, answers, questions, notes))
     return out
 
 
-_WHOLE_LOBE = re.compile(r"\b(?:bi)?lobectom\w*|\bpneumonectom\w*", _I)
+# 明確的部分切除；只寫 resection 可能是整葉切除
+_SUBLOBAR = re.compile(r"\bwedge\s+resections?\b|\bsegmentectom(?:y|ies)\b|\bsegmental\s+resections?\b", _I)
+# 去掉部分切除之後還有別的字（no recurrence in RLL、for RLL cancer、lobectomy），肺葉就不一定都是手術部位
+_SURGERY_FILLER = re.compile(r"\b(?:s/p|status|post|after|following|prior|previous|VATS|R[UML]L|L[UL]L|lingula\w*|right|left|rt|lt|upper|middle|lower"
+                             r"|lobes?|of|in|the|and|with|on)\b", _I)
 
 
 def _elsewhere(lesion: str, surgery: str) -> bool:
@@ -828,8 +838,8 @@ def _place_surgery(n: int, key: str, text: str, answers, questions, notes) -> _P
 
 
 def _surgery_lobes(surgery: str, side: str) -> tuple[str, ...]:
-    """病灶可能還在的手術部位（同一側的肺葉）。整葉或全肺切除後不會還在那裡，不提供。"""
-    if _WHOLE_LOBE.search(surgery):
+    """病灶可能還在的手術部位（同一側的肺葉）。整段都看得懂、而且是部分切除才提供；整葉切除後病灶不會還在那裡。"""
+    if not _SUBLOBAR.search(surgery) or re.search(r"[^\W\d_]", _SURGERY_FILLER.sub(" ", _SUBLOBAR.sub(" ", surgery))):
         return ()
     lobes = _lobes(surgery)
     return lobes if all(side_of(a) == side.lower() for a in lobes) else ()
