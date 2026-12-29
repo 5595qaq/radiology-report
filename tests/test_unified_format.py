@@ -101,7 +101,7 @@ def test_phrases_are_doctors_original():
 
 
 def test_fields_example_and_options():
-    assert input_fields("U") == ["contrast", "clinical_info"]
+    assert input_fields("U") == ["contrast", "purpose", "symptom", "clinical_info"]
     assert draft(FORMAT_EXAMPLES["U"]).errors == ()
     formats = {f["id"]: f for f in client.get("/api/report/options").json()["formats"]}
     contrast = formats["U"]["fields"][0]
@@ -180,3 +180,62 @@ def test_by_contrast_needs_both_sentences(tmp_path):
                     encoding="utf-8")
     with pytest.raises(ValueError):
         _load(path)
+
+
+# ---------- 沒有輸入任何異常時的 Impression：依醫師選的檢查目的 ----------
+
+def impression_of(result):
+    return result.text.split("Impression:\r\n", 1)[1] if "Impression:\r\n" in result.text else ""
+
+
+@pytest.mark.parametrize("purpose, sentence", [
+    ("general", "No acute abnormality in the chest."),
+    ("symptom", "No CT findings to explain the patient's chest pain."),
+    ("suspected", "No CT evidence of malignancy within the scanned range."),
+    ("follow_up", "No CT evidence of local recurrence or metastatic disease within the scanned range."),
+    ("staging", "No CT evidence of nodal or distant metastasis within the scanned range."),
+])
+def test_all_normal_impression_by_purpose(purpose, sentence):
+    fields = {"purpose": purpose, "symptom": "chest pain."}
+    result = draft("", fields=fields)
+    assert impression_of(result) == sentence
+    assert "Impression 尚未輸入" not in result.warnings
+    assert any("原發腫瘤" in w for w in result.warnings) == (purpose == "staging")
+    compared = draft("CMP: 2023/12/18\n", fields=fields)
+    assert impression_of(compared) == f"{sentence}\r\nNo significant change since 2023/12/18."
+    assert any("No significant change" in w for w in compared.warnings)      # 有沒有變化要醫師確認
+    for r in (result, compared):
+        assert check_report(r.text) == []
+
+
+def test_all_normal_impression_blank_without_purpose_or_symptom():
+    for fields, word in (({}, "檢查目的"), ({"purpose": "symptom"}, "症狀")):
+        result = draft("CMP: 2023/12/18\n", fields=fields)
+        assert impression_of(result) == ""
+        assert any(word in w and "Impression" in w for w in result.warnings)
+
+
+def test_purpose_not_used_when_anything_is_entered():
+    for keywords in ("RUL: nodule 5mm\n", "other: coronary artery calcification\n"):
+        text = draft(keywords, fields={"purpose": "general"}).text
+        assert "No acute abnormality" not in text
+
+
+def test_purpose_not_used_with_lung_form():
+    """附上肺癌勾選表表示有腫瘤，不可寫全部正常。"""
+    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
+            "size_cm": "2.5", "t": ["T1c"], "n": ["N0"], "m": ["M0"]}
+    result = compose(ComposeRequest(keywords="", fields={"contrast": "with", "purpose": "suspected"}, lung_form=form))
+    assert result.errors == ()
+    assert "No CT evidence of malignancy" not in result.text
+    assert any("勾選表" in w and "Impression" in w for w in result.warnings)
+
+
+def test_general_purpose_with_cancer_history_is_flagged():
+    fields = {"purpose": "general", "clinical_info": "Colon cancer s/p operation"}
+    assert any("癌症" in w for w in draft("", fields=fields).warnings)
+    assert not any("癌症" in w for w in draft("", fields={**fields, "purpose": "follow_up"}).warnings)
+
+
+def test_invalid_purpose_is_error():
+    assert draft("", fields={"purpose": "x"}).text is None

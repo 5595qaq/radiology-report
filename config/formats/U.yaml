@@ -66,7 +66,27 @@ findings:
 
 impression:
   numbered: true
-  # 全部正常時的 Impression 待決定（docs/doctor-review/unified-format-sample.md 問題 3）：先留空並提醒
+  # 沒有輸入任何異常時的 Impression：依醫師選的檢查目的（欄位 purpose），沒選就留空並提醒。
+  # 全部 [暫定]（使用者 2026/12/29 提供，AI 整理），範圍只保留胸部，待醫師確認。
+  all_normal_by_purpose:
+    general:
+      label: "一般檢查，無癌症病史"
+      text: "No acute abnormality in the chest."
+    symptom:
+      label: "因症狀檢查"
+      text: "No CT findings to explain the patient's {symptom}."
+    suspected:
+      label: "懷疑癌症或找原發病灶"
+      text: "No CT evidence of malignancy within the scanned range."
+    follow_up:
+      label: "癌症術後追蹤"
+      text: "No CT evidence of local recurrence or metastatic disease within the scanned range."
+    staging:
+      label: "已知癌症，初次分期"
+      text: "No CT evidence of nodal or distant metastasis within the scanned range."
+      note: "初次分期的原發腫瘤要另外寫一句"
+  # 有 CMP 時接在下一行
+  all_normal_compared: "No significant change since {cmp_date}."
 
 recommendation:
   title: "Recommendation"

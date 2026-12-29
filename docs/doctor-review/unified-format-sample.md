@@ -49,7 +49,7 @@ Impression:
 ```
 
 - **Clinical Information** 留空由您填寫，也可以在畫面上先輸入。
-- **Impression** 目前留空並提醒，見問題 2。
+- **Impression** 要先選檢查目的才會寫，沒選就留空並提醒，見問題 2。
 
 ## 範例二：有顯影劑
 
@@ -137,7 +137,18 @@ Continue clinical follow-up. Another imaging study may be warranted in 3 months.
 
    請特別看三點：無顯影劑時，肺門（hilar）淋巴結這樣寫可以嗎？每份報告都要提到鎖骨上（supraclavicular）和腋下（axillary）淋巴結嗎？要不要加上沒有氣胸（pneumothorax）？
 
-2. **全部正常時，Impression 要寫什麼？** 您的報告裡只有癌症追蹤的句子，沒有通用的寫法。
+2. **沒有任何異常時，Impression 這樣寫可以嗎？** 由您在畫面上選檢查目的，系統印對應的句子。全部都不是您的原文 ★。
+
+   | 檢查目的 | Impression |
+   | --- | --- |
+   | 一般檢查，無癌症病史 | `No acute abnormality in the chest.` |
+   | 因症狀檢查 | `No CT findings to explain the patient's （症狀）.` |
+   | 懷疑癌症或找原發病灶 | `No CT evidence of malignancy within the scanned range.` |
+   | 癌症術後追蹤 | `No CT evidence of local recurrence or metastatic disease within the scanned range.` |
+   | 已知癌症，初次分期 | `No CT evidence of nodal or distant metastasis within the scanned range.`（原發腫瘤由您另外寫） |
+
+   有填舊片日期時，下一行會再印 `No significant change since （日期）.`，並提醒您確認。
+
 3. **癌症追蹤的專用句要怎麼處理？** 我們建議由您勾選才印，目前不會印：
    - `No evidence of pulmonary metastases in a patient with a history of … status post-surgical resection.`
    - `There are no lytic or sclerotic lesions suggestive of osseous metastases.`

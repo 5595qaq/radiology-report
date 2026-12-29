@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from string import Formatter
@@ -75,6 +75,8 @@ class Format:
     numbered_sections: bool        # D：段落標題加編號
     all_normal: str | None         # 沒有異常時的 Impression（B）
     recommendation: tuple[str, str] | None   # (標題, 預設句)
+    purposes: dict[str, dict[str, str]] = field(default_factory=dict)   # 檢查目的 → {label, text, note}：全部正常時的 Impression（U）
+    all_normal_compared: str | None = None   # 全部正常且有舊片時接在後面的句子（U）
     phrases: tuple[tuple[str, str], ...] = ()   # 常見句型（醫師原文），由 app/phrases.py 使用
 
     @property
@@ -82,7 +84,9 @@ class Format:
         texts = [h.text for h in self.headers]
         texts += [s.template for s in self.sections if s.template]
         texts += [self.all_normal or "", self.recommendation[1] if self.recommendation else ""]
-        return {name for t in texts for name in _fields(t)} | ({"contrast"} if self.uses_contrast else set())
+        texts += [p["text"] for p in self.purposes.values()] + [self.all_normal_compared or ""]
+        chosen = {n for n, used in (("contrast", self.uses_contrast), ("purpose", self.purposes)) if used}
+        return {name for t in texts for name in _fields(t)} | chosen
 
     @property
     def uses_contrast(self) -> bool:
@@ -147,6 +151,8 @@ def _load(path: Path) -> Format:
         sections=tuple(sections), free=free, numbered_sections=numbered,
         all_normal=(cfg.get("impression") or {}).get("all_normal"),
         recommendation=(rec["title"], rec["default"]) if rec else None,
+        purposes=(cfg.get("impression") or {}).get("all_normal_by_purpose") or {},
+        all_normal_compared=(cfg.get("impression") or {}).get("all_normal_compared"),
         phrases=tuple((cfg.get("phrases") or {}).items()),
     )
     if fmt.id != path.stem:
