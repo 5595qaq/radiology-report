@@ -45,7 +45,7 @@ def test_all_formats_load():
 
 @pytest.mark.parametrize("fmt", ["A", "B", "C", "D"])
 def test_empty_sections_use_normal_sentences_verbatim(fmt):
-    fields = {"primary_cancer": "Adenocarcinoma of sigmoid colon s/p", "clinical_info": "abnormal GGO over chest CT",
+    fields = {"clinical_info": "abnormal GGO over chest CT",
               "months": "3", "primary_cancer_short": "colon cancer"}
     used = {k: v for k, v in fields.items() if k in FORMATS[fmt].placeholders}
     paragraphs = [{"title": "Right Upper Lobe", "text": "x"}] if fmt in "AC" else []
@@ -73,7 +73,7 @@ def test_format_a_layout():
               impression=["First.", "Second."])
     assert text == "\r\n".join([
         "Clinical Information:",
-        "Follow-up for post-operative changes and assessment of lung pathology.",
+        "",
         "",
         "Technique:",
         "Non-contrast axial images of the chest were obtained.",
@@ -113,7 +113,7 @@ def test_entered_section_replaces_normal_sentence():
 
 
 def test_blank_section_counts_as_not_entered():
-    text = ok(format="B", fields={"primary_cancer": "colon ca"}, sections={"heart": "  \n "}, impression=["x"])
+    text = ok(format="B", fields={"clinical_info": "colon ca"}, sections={"heart": "  \n "}, impression=["x"])
     assert _yaml("B")["findings"][2]["normal"] in text
 
 
@@ -147,7 +147,7 @@ def test_recommendation_rejected_for_format_without_one():
 # ---------- 各格式的特殊處理 ----------
 
 def test_format_b_header_and_all_normal_impression():
-    text = ok(format="B", fields={"primary_cancer": "Adenocarcinoma of sigmoid colon s/p",
+    text = ok(format="B", fields={"clinical_info": "Adenocarcinoma of sigmoid colon s/p",
                                   "primary_cancer_short": "colon cancer"})
     assert text.startswith("Clinic information:\r\nAdenocarcinoma of sigmoid colon s/p\r\n\r\n"
                            "noncontrast CT of chest\r\n\r\nFindings:\r\n")
@@ -156,10 +156,39 @@ def test_format_b_header_and_all_normal_impression():
     assert text.endswith("Recommendations:\r\nContinued routine oncological follow-up as indicated for colon cancer.")
 
 
-def test_missing_header_field_is_error():
-    result = render(ReportInput(format="B", impression=["x"]))
+CLINICAL_TITLES = {"A": "Clinical Information", "B": "Clinic information", "D": "CLINICAL INFORMATION"}
+
+
+@pytest.mark.parametrize("fmt", ["A", "B", "D"])
+@pytest.mark.parametrize("fields", [{}, {"clinical_info": " \n "}])
+def test_blank_clinical_info_keeps_heading_and_reminds(fmt, fields):
+    """選填：沒填時印標題、內容留一行空白，只提醒、不擋報告，也不帶入預設句。"""
+    result = render(ReportInput(format=fmt, fields=fields, impression=["x"]))
+    assert result.errors == ()
+    lines = result.text.split("\r\n")
+    assert lines[:3] == [f"{CLINICAL_TITLES[fmt]}:", "", ""] and lines[3]
+    assert "\n" not in result.text.replace("\r\n", "")
+    assert f"{CLINICAL_TITLES[fmt]} 尚未填寫" in result.warnings
+    assert "Follow-up for post-operative changes" not in result.text
+
+
+@pytest.mark.parametrize("fmt", ["A", "B", "D"])
+def test_clinical_info_printed_as_entered(fmt):
+    result = render(ReportInput(format=fmt, fields={"clinical_info": "LUL adenocarcinoma\npost VATS"}, impression=["x"]))
+    assert result.text.startswith(f"{CLINICAL_TITLES[fmt]}:\r\nLUL adenocarcinoma\r\npost VATS\r\n\r\n")
+    assert not any("尚未填寫" in w for w in result.warnings)
+
+
+def test_missing_required_header_field_is_error(tmp_path, monkeypatch):
+    """沒標 optional 的標頭，缺欄位仍是錯誤。"""
+    from app.formats import _load
+    path = tmp_path / "E.yaml"
+    path.write_text('id: E\nname: e\nheader:\n  - title: T\n    default: "{needed}"\nfindings:\n  free: true\n',
+                    encoding="utf-8")
+    monkeypatch.setitem(FORMATS, "E", _load(path))
+    result = render(ReportInput(format="E", impression=["x"]))
     assert result.text is None
-    assert any("primary_cancer" in e for e in result.errors)
+    assert any("needed" in e for e in result.errors)
 
 
 def test_format_d_numbered_sections_and_uppercase_headings():
@@ -225,7 +254,7 @@ def test_sections_follow_group_order(fmt):
 
 
 def test_format_b_order():
-    text = ok(format="B", fields={"primary_cancer": "x", "primary_cancer_short": "y"})
+    text = ok(format="B", fields={"clinical_info": "x", "primary_cancer_short": "y"})
     titles = ["Heart:", "Lungs and Pleura:", "Mediastinum:", "Bone Structures:"]
     positions = [text.index(f"\r\n{t}\r\n") for t in titles]
     assert positions == sorted(positions)
@@ -299,7 +328,7 @@ def test_bad_group_config_fails_to_load(tmp_path, sections):
 # ---------- 輸入錯誤 ----------
 
 def test_unknown_section_is_error():
-    result = render(ReportInput(format="B", fields={"primary_cancer": "x"}, sections={"lungs": "x"}))
+    result = render(ReportInput(format="B", fields={"clinical_info": "x"}, sections={"lungs": "x"}))
     assert result.text is None and result.errors
 
 
@@ -309,7 +338,7 @@ def test_section_of_dynamic_key_is_error():
 
 
 def test_paragraphs_rejected_for_fixed_formats():
-    result = render(ReportInput(format="B", fields={"primary_cancer": "x"},
+    result = render(ReportInput(format="B", fields={"clinical_info": "x"},
                                 paragraphs=[{"title": "Lungs", "text": "x"}]))
     assert result.text is None and result.errors
 
@@ -348,7 +377,7 @@ def test_paragraph_title_with_line_break_is_error():
 
 
 def test_all_normal_impression_not_used_when_sections_entered():
-    result = render(ReportInput(format="B", fields={"primary_cancer": "colon ca", "primary_cancer_short": "colon cancer"},
+    result = render(ReportInput(format="B", fields={"clinical_info": "colon ca", "primary_cancer_short": "colon cancer"},
                                 sections={"lungs_pleura": "A 1.2 cm nodule in RUL."}))
     assert result.text is not None
     assert "No evidence of pulmonary metastases" not in result.text
@@ -365,7 +394,7 @@ def test_input_size_limits():
 # ---------- API ----------
 
 def test_api_report():
-    body = {"format": "B", "fields": {"primary_cancer": "colon ca", "primary_cancer_short": "colon cancer"}}
+    body = {"format": "B", "fields": {"clinical_info": "colon ca", "primary_cancer_short": "colon cancer"}}
     response = client.post("/api/report", json=body)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"

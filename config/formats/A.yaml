@@ -6,7 +6,8 @@ name: 肺癌追蹤（含術後）
 
 header:
   - title: "Clinical Information"
-    default: "Follow-up for post-operative changes and assessment of lung pathology."
+    default: "{clinical_info}"
+    optional: true        # 醫師自己填；沒填時印標題、內容留空
   - title: "Technique"
     default: "Non-contrast axial images of the chest were obtained."
 

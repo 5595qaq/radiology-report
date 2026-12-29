@@ -21,6 +21,9 @@
   const FORMAT_LINE = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/m;
   const FORMAT_LINES = /^[ \t\u3000]*格式[ \t\u3000]*[:：].*$/gm;
   const fieldValues = {};     // 欄位 name → 醫師填的值（換格式時保留）
+  let lastKeywords = null;    // 上一份草稿的關鍵字
+  const freshFields = new Set();   // 關鍵字改過之後才填的欄位（屬於下一份草稿）
+  const carried = new Set();       // 沿用上一份草稿內容、醫師還沒改過的欄位
   let draft = null;           // {keywords, id, status, result}：產生草稿當時的關鍵字與最新結果
   let draftSeq = 0;           // 重新產生或清除時遞增，讓舊的輪詢與組合結果作廢
   let pollTimer = null;
@@ -73,21 +76,24 @@
   function renderFields() {
     const fields = formatFields[formatOf(el("keywords").value)] || [];
     const box = el("report-fields");
-    const current = [...box.querySelectorAll("input")].map((i) => i.name).join(",");
+    const current = [...box.querySelectorAll("input, textarea")].map((i) => i.name).join(",");
     if (current === fields.map((f) => f.name).join(",")) return;
     box.replaceChildren(...fields.map((f) => {
       const label = document.createElement("label");
-      const input = document.createElement("input");
+      const input = document.createElement(f.multiline ? "textarea" : "input");
+      if (f.multiline) input.rows = 2;
       input.name = f.name;
       input.autocomplete = "off";
       input.value = fieldValues[f.name] || "";
-      input.placeholder = `例：${f.example}`;
       // 範例與「報告中會寫成」一直看得到（placeholder 一打字就消失）
       const hint = document.createElement("div");
       hint.className = "field-hint";
-      const example = document.createElement("code");
-      example.textContent = f.example;
-      hint.append("例：", example);
+      if (f.example) {
+        input.placeholder = `例：${f.example}`;
+        const example = document.createElement("code");
+        example.textContent = f.example;
+        hint.append("例：", example);
+      }
       for (const usage of f.usage) {
         const line = document.createElement("div");
         line.className = "field-usage";
@@ -178,6 +184,21 @@
       if (value) out[f.name] = value;
     }
     return out;
+  }
+
+  // 換了關鍵字重新產生時，標出沿用上一份內容的欄位（可能是上一位病人的病史）
+  function markCarried(keywords) {
+    if (lastKeywords !== null && keywords !== lastKeywords) {
+      for (const name of Object.keys(fieldValues)) if (!freshFields.has(name)) carried.add(name);
+    }
+    freshFields.clear();
+    lastKeywords = keywords;
+  }
+
+  function carriedWarnings(format) {
+    const filled = currentFields(format);
+    return (formatFields[format] || []).filter((f) => carried.has(f.name) && f.name in filled)
+      .map((f) => `「${f.label}」沿用上一份草稿填的內容，請確認是同一位病人`);
   }
 
   // ---------- 草稿 ----------
@@ -273,6 +294,7 @@
       showList("keyword-errors", data.errors);
       return;
     }
+    markCarried(keywords);
     draft = { keywords, id: data.id, status: data.status, result: data.result };
     setStatus(statusText(data));
     renderDraft();
@@ -336,7 +358,7 @@
     if (seq !== composeSeq) return;  // 只用最新一次的結果
     composeOk = Boolean(data.text) && !(data.errors && data.errors.length);
     showList("report-errors", data.errors || []);
-    showList("report-warnings", data.warnings || []);
+    showList("report-warnings", [...carriedWarnings(format), ...(data.warnings || [])]);
     const text = data.text || null;
     if (text && edited && text !== composedText) {
       pendingText = text;              // 醫師改過報告：不直接蓋掉，讓醫師決定（決定前不能複製）
@@ -462,6 +484,9 @@
     fillForm({});
     schedule();                        // app.js：更新勾選表分頁的預覽
     for (const name of Object.keys(fieldValues)) delete fieldValues[name];
+    freshFields.clear();
+    carried.clear();
+    lastKeywords = null;
     el("report-fields").replaceChildren();
     showList("keyword-errors", []);
     setStatus("");
@@ -484,7 +509,13 @@
       }
     });
     el("report-fields").addEventListener("input", (event) => {
-      fieldValues[event.target.name] = event.target.value;
+      const name = event.target.name;
+      fieldValues[name] = event.target.value;
+      carried.delete(name);
+      if (el("keywords").value === lastKeywords) freshFields.delete(name);
+      else freshFields.add(name);
+      composeOk = false;                 // 新結果回來前不能複製舊的內容
+      updateCopy();
       clearTimeout(fieldTimer);
       fieldTimer = setTimeout(compose, 300);
     });
