@@ -45,9 +45,9 @@ findings:
     group: lung
     normal: "No pleural effusion, thickening or nodularity."   # [暫定]
   - key: lymph_nodes
-    title: "Lymph Nodes"
+    title: "Mediastinum and Lymph Nodes"
     group: mediastinum
-    normal: "No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."   # [暫定]
+    normal: "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."   # [暫定]
   - key: chest_wall_bones
     title: "Chest Wall and Bones"
     group: bone

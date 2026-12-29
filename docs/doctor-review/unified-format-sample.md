@@ -34,8 +34,8 @@ The trachea and main bronchi are patent.
 Pleura:
 No pleural effusion, thickening or nodularity.
 
-Lymph Nodes:
-No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
+Mediastinum and Lymph Nodes:
+No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
 
 Chest Wall and Bones:
 No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.
@@ -89,8 +89,8 @@ The trachea and main bronchi are patent.
 Pleura:
 No pleural effusion, thickening or nodularity.
 
-Lymph Nodes:
-No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
+Mediastinum and Lymph Nodes:
+No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.
 
 Chest Wall and Bones:
 No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.
@@ -124,12 +124,13 @@ Continue clinical follow-up. Another imaging study may be warranted in 3 months.
    | Lungs ★ | `No suspicious pulmonary nodule or mass. No consolidation.` |
    | Airways ★ | `The trachea and main bronchi are patent.` |
    | Pleura ★ | `No pleural effusion, thickening or nodularity.` |
-   | Lymph Nodes ★ | `No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.` |
+   | Mediastinum and Lymph Nodes ★ | `No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.` |
    | Chest Wall and Bones ★ | `No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.` |
    | Upper Abdomen ★ | `No focal lesion in the visualized liver or adrenal glands.` |
 
-   請特別看三點：
+   請特別看四點：
    - 每份報告都自動提到肝臟和腎上腺，可以嗎？沒打顯影劑時也可以嗎？
+   - 每份報告都自動寫縱隔沒有腫塊（`No mediastinal mass.`），可以嗎？沒打顯影劑時也可以嗎？
    - 每份報告都自動提到鎖骨上（supraclavicular）和腋下（axillary）淋巴結，可以嗎？
    - 要不要加上沒有氣胸（pneumothorax）？
 
