@@ -226,8 +226,10 @@ def test_comparison_can_be_written_directly(line):
     assert parsed.errors == () and parsed.cmp_date == "2023/12/18" and parsed.other == ()
 
 
-def test_comparison_without_valid_date_is_an_error():
-    assert "比較日期無法辨識" in interpret("Comparison: 2023/12").parsed.errors[0]
+def test_comparison_without_valid_date_is_asked():
+    """不擋住整份草稿，改成提問；詳見 tests/test_loose_messy.py。"""
+    interp = interpret("Comparison: 2023/12")
+    assert interp.parsed.errors == () and [q.id for q in interp.questions] == ["cmp_date"] and interp.questions[0].error
 
 
 def test_comparison_question_uses_the_report_heading():
@@ -261,7 +263,7 @@ def test_old_notation_still_works_and_mixes():
     assert parsed.other == ("thyroid nodule",) and parsed.rec_months == "3"
 
 
-@pytest.mark.parametrize("text", ["RUM: nodule", "格式: C\nRUL nodule 5mm", "RUL:", "CMP: 2023/12"])
+@pytest.mark.parametrize("text", ["RUM: nodule", "格式: C\nRUL nodule 5mm", "RUL:"])
 def test_likely_typing_errors_are_still_errors(text):
     assert interpret(text).parsed.errors
 

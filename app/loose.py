@@ -42,14 +42,14 @@ _LUNG = re.compile(r"\b(?:micro)?nodul\w*|\bmass(?:es)?\b|\btumou?rs?\b|\blesion
                    r"|\breticul\w*|\bhoneycomb\w*|\binterstitial\b|\btree[- ]in[- ]bud\b|\bbulla\w*|\bscar\w*|\bpneumoni\w*"
                    r"|\blungs?\b|\bpulmonary\b|\bgranuloma\w*|\bpatch\w*|\bmosaic\b|\bair[- ]trapping\b", _I)
 _SECTIONS = [  # 依序比對；一行可屬多個部位
-    (NODES, re.compile(r"\blymph\w*|\bL\.?\s?Ns?\b|\badenopath\w*|\bmediastin\w*|\bhilar\b|\bthym\w*", _I)),
+    (NODES, re.compile(r"\blymph\w*|\bL\.?\s?Ns?\b|\badenopath\w*|\bLAPs?\b|\bmediastin\w*|\bhilar\b|\bthym\w*", _I)),
     (BONES, re.compile(r"\bvertebr\w*|\bspin(?:e|al)\b|\bribs?\b|\bstern(?:um|al)\b|\bclavic\w*|\bscapul\w*|\bbon(?:e|es|y)\b"
                        r"|\bosseous\b|\bfractur\w*|\bspondyl\w*|\bscoliosis\b|\bwedge\s+deformit\w*|\bchest\s+wall\b"
                        r"|\bmastectom\w*|\bbreasts?\b|\b[CTL][0-9]{1,2}\b", _I)),
     (HEART, re.compile(r"\bcardi\w*|\bheart\b|\bpericardi\w*|\bcoronary\b|\baort\w*|\baneurysm\w*|\batheroscler\w*"
                        r"|\bpulmonary\s+(?:arter\w*|embol\w*)|\bembolism\b|\bCABG\b|\bpacemaker\b|\bvalv\w*", _I)),
     (PLEURA, re.compile(r"\bpleural?\s+(?:effusion|thicken|plaque|nodul|mass|calcif)\w*|\bpneumothora\w*|\bh(?:a)?emothora\w*"
-                        r"|\bhydrothora\w*|\bempyema\b|\bpleural\s+(?:or|and)\s+pericardial\b", _I)),
+                        r"|\bPTX\b|\bhydrothora\w*|\bempyema\b|(?<!pericardial )(?<!parapneumonic )\beffusions?\b|\bpleural\s+(?:or|and)\s+pericardial\b", _I)),
     (AIRWAYS, re.compile(r"\btrache\w*|\bmain\s+bronch\w*|\bendobronchial\b|\bcarina\w*", _I)),
     (ABDOMEN, re.compile(r"\bliver\b|\bhepat\w*|\badrenal\w*|\bspleen\b|\bsplen\w*|\bkidneys?\b|\brenal\b|\bgallbladder\b"
                          r"|\bgallstones?\b|\bpancrea\w*|\bstomach\b|\bgastr\w*|\bbiliary\b|\bcholecyst\w*", _I)),
@@ -70,20 +70,24 @@ _COMPARISON = re.compile(r"\bstable\b|\bunchanged\b|\bno\s+(?:interval\s+)?chang
                          r"|\b(?:in|de)creas\w*\s+(?:in\s+)?size\b|\bprogress\w*|\bregress\w*", _I)
 
 _NO_CONTRAST = re.compile(r"\bnon[- ]?contrast\w*|\bwithout\s+(?:iv\s+|intravenous\s+)?contrast\b|\bno\s+(?:iv\s+)?contrast\b"
-                          r"|\bunenhanced\b|(?:無|沒打|沒有打|未打)顯影劑?", _I)
+                          r"|\bunenhanced\b|\bNCCT\b|\bC\s?\(\s?-\s?\)|\bC-(?![\w-])|(?:無|沒打|沒有打|未打)顯影劑?", _I)
 _CONTRAST = re.compile(r"\b(?:with|post)[- ]+(?:iv\s+|intravenous\s+)?contrast\b(?!\s+enhancement)|\bcontrast[- ]enhanced\b"
-                       r"|\bcontrast\s+(?:chest\s+)?CT\b|\bCECT\b|(?:有打?|打)顯影劑?", _I)
-_CT_WORDS = re.compile(r"\b(?:HR)?CT\b|\b(?:of|the|chest|thorax|scan|exam\w*|iv|and|report)\b|[\s().,:;\-]", _I)
-_COMMAND = re.compile(r"\s*(?:please\s+)?(?:write|generate|create|make|draft|give)\b.*\breport\b", _I)
+                       r"|\bcontrast\s+(?:chest\s+)?CT\b|\bCECT\b|\bC\s?\(\s?\+\s?\)|\bC\+|(?:有打?|打)顯影劑?", _I)
+_CT_WORD = r"(?:(?:HR)?CT|of|the|chest|thorax|scan|exam\w*|iv|and|report)"
+_CT_WORDS = re.compile(rf"\b{_CT_WORD}\b|[\s().,:;\-]", _I)
+_COMMAND = re.compile(r"\s*(?:please\s+)?(?:write|generate|create|make|draft|give)\b.*?\breport\b(?:\s+(?:of|for|on)\b)?", _I)
+_WORD_LIMIT = re.compile(r"\(?\s*\b(?:in|within|about)?\s*[0-9]+\s*words?\b\s*\)?", _I)
+# 寫在最前面的檢查方式：「non-contrast CT of chest, …」
+_LEADING_TECHNIQUE = re.compile(rf"[\s,.:;()]*(?:{_CT_WORD}\s+)*(?:{_NO_CONTRAST.pattern}|{_CONTRAST.pattern})(?:\s+{_CT_WORD}\b)*[\s,.:;)]*", _I)
 
-_NEGATIVE = re.compile(r"\s*(?:there\s+is\s+)?(?:no|without|absence\s+of|negative\s+for)\b(?!\s+(?:interval\s+|significant\s+)?changes?\b)", _I)
+_NEGATIVE = re.compile(r"\s*(?:there\s+is\s+)?(?:no|without|absence\s+of|negative\s+for)\b(?!\s+(?:(?:interval|significant|definite|obvious|gross|other)\s+)*changes?\b)", _I)
 _NORMAL = re.compile(r"\b(?:normal|unremarkable|clear|patent)\b", _I)
 _BUT = re.compile(r"\b(?:but|however|except)\b", _I)
 _LN_SITE = r"(?:(?:mediastinal|mediastinum|hilar|axillary|supraclavicular)(?:\s*(?:,|/|\bor\b|\band\b)\s*|\s+))*"
 _COVERED = [  # 這些否定的內容已寫在 U.yaml 的正常句
     (HEART, re.compile(r"\bcardiomegaly\b|\b(?:heart|cardiac)\s+enlargement\b|\benlarged\s+heart\b"
                        r"|\b(?:pleural\s+(?:or|and)\s+)?pericardial\s+effusions?\b|\b(?:thoracic\s+)?aortic\s+aneurysms?\b", _I)),
-    (NODES, re.compile(rf"\bmediastin(?:al|um)\s+mass(?:es)?\b|\b(?:enlarged\s+)?{_LN_SITE}lymphadenopath\w*"
+    (NODES, re.compile(rf"\bmediastin(?:al|um)\s+mass(?:es)?\b|\b(?:enlarged\s+)?{_LN_SITE}(?:lymphadenopath\w*|LAPs?\b)"
                        rf"|\benlarged\s+{_LN_SITE}(?:lymph\s*nodes?|L\.?Ns?)\b", _I)),
     (PLEURA, re.compile(r"\bpleural\s+(?:effusions?|thickening|nodularity)\b|\bpleural\s+(?:or|and)\s+pericardial\s+effusions?\b", _I)),
     (LUNGS, re.compile(r"\b(?:(?:pulmonary|lung)\s+)?(?:nodules?|mass(?:es)?)\b|\bconsolidations?\b", _I)),
@@ -95,21 +99,51 @@ _FILLER = re.compile(r"\b(?:there|is|are|no|without|absence|negative|for|evidenc
 
 _BULLET = re.compile(r"^\s*(?:[-•*·]\s+|[0-9]{1,2}[.)、]\s+)")
 # 同一行寫了幾句：分號，或 4 個字母以上的字後面的句點（approx. 5 mm 不拆）
-_SENTENCE = re.compile(r"[;；]\s*|(?<=[A-Za-z]{4})\.\s+(?=[A-Za-z])|(?<=\b[LR][UML]L)\.\s+(?=[A-Za-z])|(?<=[cm]m)\.\s+(?=[A-Za-z])")
-_DATE = r"[0-9]{4}[./\-]\s*[0-9]{1,2}[./\-]\s*[0-9]{1,2}"
-_CMP_LINE = re.compile(rf"\s*(?:cmp|compar\w*|prior|previous)\b(?:\s+(?:to|with|the|chest|CT|study|exam|scan|dated?|prior|previous))*\s*({_DATE})\s*\.?\s*$", _I)
-_COMPARISON_KEY = re.compile(r"\s*comparison\s*[:：]", _I)
-_CMP_INSIDE = re.compile(rf"\b(?:compar\w*\s+(?:to|with)|prior\s+CT|previous\s+CT)\b[^0-9]{{0,30}}({_DATE})", _I)
-_REC = re.compile(r"\s*(?:(?:suggest|recommend|advise)\w*\b.*"
-                  r"|(?:f/u|follow[- ]?up)\b.*[0-9]+\s*(?:m|mos?|months?|w|weeks?|y|years?)\b.*)$", _I)
+_SENTENCE = re.compile(r"[;；]\s*|(?<=[0-9])\.\s+(?=[A-Za-z])|(?<=[A-Za-z]{4})\.\s+(?=[A-Za-z])|(?<=\b[LR][UML]L)\.\s+(?=[A-Za-z])|(?<=\bLNs)\.\s+(?=[A-Za-z])|(?<=[cm]m)\.\s+(?=[A-Za-z])"
+                       r"|\.\s+(?=(?:no|without|there\s+is\s+no|s/p|status\s+post)\b)", _I)
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?"
+_NAMED_DATE = rf"(?:{_MONTH}\s*[0-9]{{1,2}}(?:st|nd|rd|th)?\s*,?\s*[0-9]{{4}}|[0-9]{{1,2}}[\s\-]*{_MONTH}[\s,\-]*[0-9]{{4}}|[0-9]{{4}}[\s\-]*{_MONTH}[\s\-]*[0-9]{{1,2}})(?![0-9])"
+_DATE = rf"(?:{_NAMED_DATE}|" r"(?:[0-9]{4}\s*[./\-年]\s*[0-9]{1,2}\s*[./\-月]+\s*[0-9]{1,2}(?:\s*日)?|(?:19|20)[0-9]{6})(?![0-9]))"
+_CMP_WORD = r"(?:to|with|the|chest|CT|study|exam|scan|dated?|prior|previous|on|from)"
+# Comparison 可以寫在任何位置；日期前面可以有 CT chest dated 這類字
+_CMP = re.compile(rf"\b(?:cmp|comparison|compar(?:ed?|ing)|prior|previous)\b\s*:?(?:\s*\b{_CMP_WORD}\b)*\s*({_DATE})[\s,.:]*", _I)
+_CMP_KEY = re.compile(r"\b(?:cmp|comparison)\s*:\s*", _I)
+_NO_PRIOR = re.compile(r"(?:none|nil|n/a|not\s+available|no\s+(?:prior|previous)(?:\s+(?:study|CT|exam\w*|images?))?(?:\s+available)?|無|沒有)[\s,.]*", _I)
+_BAD_DATE = re.compile(r"[0-9][0-9./\-年月日]*[\s,.]*")
+_MONTHS_LATER = r"(?:in\s+|after\s+)?[0-9]+(?:\s*(?:-|~|to)\s*[0-9]+)?\s*(?:months?|mos?|m|weeks?|w|years?|y)\b(?:\s+later\b)?"
+_REC_INSIDE = re.compile(rf"(?:^|(?<=[\s,;.]))(?:rec(?:ommend\w*)?\s*:?\s*)?((?:suggest\w*\s+|advise\w*\s+)?(?:chest\s+CT\s+|CT\s+)?(?:f/u|follow[- ]?up)\s+(?:chest\s+)?(?:CT\s+)?{_MONTHS_LATER})[\s,.]*", _I)
+_REC = re.compile(r"\s*(?:suggest|recommend|advise)\w*\b.*$", _I)
+_HEADING = re.compile(r"\s*(?:findings?|impression|technique|procedure|study(?:\s+type)?|report|recommendations?)\s*(?::|\s-\s)\s*", _I)
+_LOBE = r"(?:RUL|RML|RLL|LUL|LLL|Lingula)"
+_INNER_KEY = re.compile(rf"(?<=\S)\s*(?:(?<=[\s,;.，；]))(?=(?:{_LOBE}(?:\s*[/,+&]\s*{_LOBE})*|other|rec|findings?|impression|recommendations?)\s*:)", _I)
+_PUNCTUATION = str.maketrans({"，": ", ", "、": ", ", "：": ":", "；": "; ", "。": "; ", "（": "(", "）": ")", "\u3000": " "})
+_AT_LINE = re.compile(r"第 ([0-9]+) 行")
+# 真的描述了發現（不只是部位）：「fracture, left rib」的 left rib 只是部位
+_FINDING_WORD = re.compile(_LUNG.pattern + r"|\bplasty\b|\w+plasty\b|\bdeformit\w*|\bcysts?\b|\bplates?\b|\bstones?\b|\w+stones?\b|\benlarg\w*"
+                           r"|\bdilat\w*|\baneurysm\w*|\bembol\w*|\bCABG\b|\bstents?\b|\bpacemaker\b|\bspondyl\w*|\bscoliosis\b|\bcardiomegaly\b"
+                           r"|\beffusions?\b|\bthicken\w*|\bplaques?\b|\bcalcifi\w*|\bfractur\w*|\bpneumothora\w*|\badenopath\w*|\blymphadenopath\w*|\bLAPs?\b|\bPTX\b"
+                           r"|\bL\.?Ns?\b|\blymph\s+nodes?\b|\batheroscler\w*|\bmetasta\w*|\bthymoma\w*|\bstenosis\b|\bnarrow\w*|\w+ectomy\b"
+                           r"|\bfatty\b|\bsteatosis\b|\bstitch\w*|\bresect\w*|\bVATS\b", _I)
 _KEYED = re.compile(r"\s*([^:：]+?)\s*[:：]")
-_LEVELS = re.compile(r"\b([CTL])([0-9]{1,2})\s*[,/]\s*(?=[0-9]{1,2}\b(?!\s*(?:mm|cm)\b))", _I)   # T12,11 → T12, T11
+_LEVELS = re.compile(r"\b([CTLctl])([0-9]{1,2})\s*[,/]\s*(?=[0-9]{1,2}\b(?!\s*(?:mm|cm)\b))", _I)   # T12,11 → T12, T11
 
 
 _SECTION_NAMES = {NODES: "縱隔與淋巴結", BONES: "骨頭與胸壁", HEART: "心臟與血管", PLEURA: "肋膜", AIRWAYS: "氣道", ABDOMEN: "上腹部"}
 # 幾個發現連在同一行、沒有標點（貼上時換行不見）：大寫開頭的這些字常是下一個發現的開始
-_NEXT_FINDING = re.compile(r"(?<=[A-Za-z0-9)])\s+(?=(?:No|S/P|Status post|Bilateral|Both|Right|Left|Rt|Lt|Stable|New|Multiple|Mild"
-                           r"|Subcentimeter|Small|Calcified|Enlarged|RUL|RML|RLL|LUL|LLL)\s)")
+_NEXT_FINDING = (r"(?<=[A-Za-z0-9)])\s+(?=(?:No|S/P|Status post|Bilateral|Both|Right|Left|Rt|Lt|Stable|New|Multiple|Mild"
+                           r"|Subcentimeter|Small|Calcified|Enlarged|RUL|RML|RLL|LUL|LLL|GG[ON]s?|Consolidation|Emphysema|Bronchiectasis"
+                           r"|Thyroid|Hepatic|Liver|Renal|Adrenal|Gallstones?|Splenic|Coronary|Aortic|Cardiomegaly|Pericardial|Pleural"
+                           r"|Pneumothorax|Mediastinal|Hilar|Axillary|Rib|Vertebral|Compression\s+fracture|Fracture|Atherosclero\w*)\b(?!/))")
+# 可能是下一個發現開始的地方（留下分隔的文字，不拆時原樣接回去）
+_BOUNDARY = re.compile(r"(\s*,?\s+(?:but|however)\s+|\s*,?\s+and\s+|\s*,\s*|\s*&\s*|" + _NEXT_FINDING + ")", _I)
+_UNSURE = ",\u00a0"                 # 原文只有空白、看不出否定到哪裡為止：一定要問（印出時 tidy 會變成一般空白）
+_ADJECTIVE_FIRST = re.compile(r"^\s*(?:(?:no|without|stable|new|multiple|mild|small)\s+)*(?:enlarged|calcified|dilated|thickened)\b", _I)
+_LUNG_WORD = re.compile(r"\b(?:lungs?|pulmonary)\b", _I)
+_LEVEL = re.compile(r"\b[CTL][0-9]{1,2}\b", _I)
+_SIZE = re.compile(r"(?<![0-9.])[0-9]+(?:\.[0-9]+)?\s*(?:mm|cm)\b", _I)
+_LARGER = re.compile(r">|\b(?:larger|greater|more|over|above)\b", _I)
+_PLACE_WORD = re.compile(r"\b(?:R[UML]L|L[UL]L|lingula\w*|right|left|rt|lt|bil(?:at)?\.?|bilateral|both)(?![A-Za-z])", _I)
+_NEW_START = re.compile(r"\s*(?:no|without|s/p|status\s+post|stable|new|bilateral|both|right|left|rt|lt|multiple|RUL|RML|RLL|LUL|LLL)\b", _I)
 _NOT_AN_END = re.compile(r"\b(?:in|of|at|to|on|over|and|or|with|post|s/p|status|the|from|near|after|for|both|bilateral|right|left|rt|lt"
                          r"|stable|new|multiple|mild|small|calcified|enlarged|subcentimeter|no)$", _I)
 
@@ -169,6 +203,7 @@ _FULL_LOBES: dict[str, str] = yaml.safe_load(CHECKS_PATH.read_text(encoding="utf
 _ABBREVIATIONS = [
     (re.compile(r"\b(RUL|RML|RLL|LUL|LLL)\b", _I), lambda m: _FULL_LOBES[m.group(1).upper()]),
     (re.compile(r"\bRt\b\.?", _I), lambda m: "right"),
+    (re.compile(r"\bbil(?:at)?\b\.?", _I), lambda m: "bilateral"),
     (re.compile(r"\bLt\b\.?", _I), lambda m: "left"),
     (re.compile(r"(?<![A-Za-z/])([RL])(?=\s+[a-z])"), lambda m: "right" if m.group(1) == "R" else "left"),
     (re.compile(r"\bL\.?Ns\b\.?|\bLNs\b", _I), lambda m: "lymph nodes"),
@@ -201,34 +236,90 @@ def _side(text: str) -> str | None:
     return {"right": "Right", "left": "Left"}[sides.pop()] if sides else None
 
 
+def _located(text: str) -> bool:
+    return bool(_sections(text) or _lobes(text) or _side(text) or _NECK.search(text))
+
+
+def _has_finding(text: str) -> bool:
+    """有寫是什麼發現；只有部位（left lung）或開頭的形容詞（Enlarged mediastinal）不算。"""
+    return bool(_FINDING_WORD.search(_LUNG_WORD.sub(" ", _ADJECTIVE_FIRST.sub(" ", text))))
+
+
+def _complete(text: str) -> bool:
+    return _located(text) and _has_finding(text)
+
+
 def _split_findings(text: str) -> list[str]:
-    """「Bilateral bronchiectasis and Rt lung nodules」→ 兩項。只在兩邊各有自己的部位時拆開，
-    「nodules and bronchiectasis in RUL」「nodules in RUL, RML」不拆。"""
-    parts = re.split(r"(\s+and\s+|\s*,\s*|\s*&\s*)", text)
-    out, cur = [], parts[0]
-    for sep, nxt in zip(parts[1::2], parts[2::2]):
-        if _separate(cur, nxt):
+    """一句拆成幾個發現：「GGO in LUL Bilateral bronchiectasis, No cardiomegaly and Rt rib fracture」→ 四項。
+    前後各自是完整的發現才拆；「nodules and bronchiectasis in RUL」「nodules in RUL, RML」不拆。"""
+    parts = _BOUNDARY.split(text)
+    out, cur, i = [], parts[0], 1
+    while i < len(parts):
+        sep, nxt, end = parts[i], parts[i + 1], i + 2
+        while end < len(parts) and not parts[end].strip() and _needs_more(nxt, parts[end + 1]):    # small｜bilateral｜pleural effusion
+            nxt, end = nxt + parts[end] + parts[end + 1], end + 2
+        word = sep.strip(" ,").lower()
+        if _separate(cur, word or sep.strip(), nxt):
             out.append(cur)
-            cur = nxt
-        else:
-            cur += sep + nxt
-    return [p for p in [*out, cur] if p.strip(" ,.")]
+            cur, i = nxt, end
+            continue
+        if not sep.strip() and _NEGATIVE.match(cur) and _complete(cur) and _complete(nxt) and not _NOT_AN_END.search(cur):
+            sep = _UNSURE                       # No rib fracture Thyroid nodule：看不出有還是沒有，當成逗號去問
+        if not _complete(cur) or not _complete(nxt):
+            nxt, end = parts[i + 1], i + 2
+        cur, i = cur + sep + nxt, end
+    return [p.strip(" ,") for p in [*out, cur] if p.strip(" ,.-")]
 
 
-def _separate(left: str, right: str) -> bool:
-    l_sec, r_sec = _sections(left), _sections(right)
-    if not (_LUNG.search(left) or l_sec) or not (_LUNG.search(right) or r_sec):
+def _needs_more(text: str, following: str) -> bool:
+    if re.match(r"(?:no|s/p|status\s+post)\b", following, _I) and not re.search(r"\b(?:with|and|or|has|is)$", text, _I):
         return False
+    if _NOT_AN_END.search(text):
+        return True
+    if _has_finding(text):                      # GGO｜right lung：後面只是部位
+        return not _located(text) and not _has_finding(following)
+    return not (_lobes(text) and _complete(following))    # nodule｜right upper lobe｜left rib fracture
+
+
+def _separate(left: str, sep: str, right: str) -> bool:
+    """right 是不是另一個發現。sep 是中間的字：空字串（只有空白）、「,」「&」、and、but。"""
+    if _NOT_AN_END.search(left):
+        return False
+    if sep and not _NEGATIVE.match(right) and _located(left) and _negative(right):    # …, heart size normal
+        return True
+    if not _has_finding(left) or not _has_finding(right):
+        return False
+    if _NEGATIVE.match(right):                  # RUL nodule, no calcification 是在描述結節，不拆
+        return bool(_covered(right)[0] or _sections(right))
+    if _NEGATIVE.match(left):
+        return _surely_positive(left, sep, right)
     if re.search(r"\binva\w*|\babut\w*|\bextend\w*|\bextension\b|\bretract\w*", right, _I):
         return False
-    if r_sec and not _lobes(right) and l_sec != r_sec and (l_sec or _lobes(left) or _side(left)):
+    if _AFTER.match(right) and _LUNG_SURGERY.search(right):    # 病灶後面的肺部手術留在同一項，才能問「切除了沒」
+        return not _FOCAL.search(left)
+    if not sep:
+        return _complete(left) and _complete(right)
+    r_sec = _sections(right) or _NECK.findall(right)
+    if r_sec and not _lobes(right) and _sections(left) != r_sec and _located(left):
         return True
-    where = [m.start() for m in re.finditer(r"\b(?:R[UML]L|L[UL]L|lingula\w*|right|left|rt|lt|bilateral|both)\b", right, _I)]
+    where, finding = _PLACE_WORD.search(right), _FINDING_WORD.search(right)
     if not where:
         return False
-    finding = _LUNG.search(right)
-    before = finding is not None and where[0] < finding.start()       # RUL nodule：部位寫在前面，只修飾自己
-    return before or bool(_lobes(left) or _side(left))
+    return where.start() < finding.start() or _located(left)   # RUL nodule：部位寫在前面，只修飾自己
+
+
+def _surely_positive(left: str, sep: str, right: str) -> bool:
+    """「No A」後面的 B 確定是「有」。不確定時回傳 False，留在同一句由 _negative_scope 問。"""
+    if _AFTER.match(right) or re.match(r"\s*stable\b", right, _I) or sep in ("but", "however"):
+        return True
+    if _SIZE.search(right) and not _LARGER.search(right):
+        return True
+    if sep == "and" or re.search(r"\bor\b", right, _I) or _PLACE_WORD.search(left):
+        return False
+    if _LEVEL.match(right.lstrip()):            # T8 compression fracture
+        return True
+    where = _PLACE_WORD.match(right.lstrip())
+    return bool(where) and (not sep or bool(_lobes(where.group())))     # 逗號後面只有左右側時要問
 
 
 def _surgery_clause(text: str) -> tuple[str, str]:
@@ -264,39 +355,96 @@ def _negative(text: str) -> Negative | None:
     return None
 
 
-def _run_on(text: str) -> list[str]:
-    """「GGO in LUL Bilateral bronchiectasis No cardiomegaly」→ 三項。前後都要各自是完整的發現才拆。"""
-    def complete(part: str) -> bool:
-        return bool(_sections(part) or _LUNG.search(part) and (_lobes(part) or _side(part)) or _negative(part))
-
-    pieces, out = _NEXT_FINDING.split(text), []
-    cur = pieces[0]
-    for i, nxt in enumerate(pieces[1:], 1):
-        rest = " ".join(pieces[i:])
-        # 病灶後面的肺部手術要留在同一項，才能問「切除了沒」
-        surgery = re.match(r"(?:S/P|Status post)\b", nxt) and (_LUNG_SURGERY.search(rest) or not _sections(nxt))
-        if complete(cur) and complete(nxt) and not surgery and not _NOT_AN_END.search(cur):
-            out.append(cur)
-            cur = nxt
-        else:
-            cur += " " + nxt
-    return [*out, cur]
-
-
 def _segments(text: str) -> list[str]:
-    out = []
-    for part in [p for s in _SENTENCE.split(text) for p in _run_on(s)]:
-        part = part.strip()
-        # 「No pleural effusion, RUL nodule 5mm」：否定只到有肺葉或大小的那一項之前
-        if _NEGATIVE.match(part):
-            pieces = re.split(r",\s*", part)
-            cut = next((i for i, p in enumerate(pieces) if i and (find_lobes(p) or re.search(r"[0-9]\s*(?:mm|cm)\b", p, _I))), None)
-            if cut:
-                out += [", ".join(pieces[:cut]), ", ".join(pieces[cut:])]
-                continue
-        if part.strip(" ,."):
-            out.append(part)
-    return out
+    return [part for sentence in _SENTENCE.split(text) for part in _split_findings(_without_organ(sentence))]
+
+
+def _without_organ(text: str) -> str:
+    """「heart: mild cardiomegaly」去掉 heart:；「bone: metastasis」去掉就不知道部位，所以保留。"""
+    m = _KEYED.match(text)
+    if m and _ORGAN.fullmatch(m.group(1)):
+        rest = text[m.end():].strip()
+        if _lobes(rest) or _sections(rest) and (not _sections(m.group(1)) or set(_sections(m.group(1))) & set(_sections(rest))):
+            return rest
+    return text
+
+
+@dataclass
+class _Extracted:
+    """不是發現的部分：可以寫在任何位置，抽出來之後剩下的才拆成發現。"""
+    contrast: set[str]
+    dates: list[str]
+    bad_date: int | None = None                # 寫了 Comparison 但日期看不懂的行號
+    rec: str | None = None
+
+
+def _extract(n: int, text: str, found: _Extracted) -> str:
+    text = _HEADING.sub("", text, count=1)
+    if m := _COMMAND.match(text):
+        text = _WORD_LIMIT.sub(" ", text[m.end():])
+
+    def joiner(m: re.Match) -> str:             # 抽掉之後，前後是不同的發現就用分號隔開
+        after = m.string[m.end():].lstrip()
+        return "; " if not m.string[:m.start()].strip() or _NEW_START.match(after) or after[:1].isupper() else " "
+
+    def date(m: re.Match) -> str:
+        value = _to_date(m.group(1))
+        if value is None:
+            found.bad_date = found.bad_date or n
+        else:
+            found.dates.append(value)
+        return joiner(m)
+
+    text = _CMP.sub(date, text)
+    if m := _CMP_KEY.search(text):              # 寫了 Comparison 但沒有看得懂的日期
+        rest = text[m.end():]
+        if none := _NO_PRIOR.match(rest):
+            rest = rest[none.end():]
+        else:
+            found.bad_date = found.bad_date or n
+            if bad := _BAD_DATE.match(rest):
+                rest = rest[bad.end():]
+        text = f"{text[:m.start()]}; {rest}"
+    if found.rec is None and (m := _REC_INSIDE.search(text)):
+        found.rec = m.group(1).strip()
+        text = f"{text[:m.start()]}{joiner(m)}{text[m.end():]}"
+    text = text.strip(" ;,.")
+    if m := _LEADING_TECHNIQUE.match(text):
+        rest = text[m.end():]
+        technique = text[:m.end()]
+        if not re.match(r"(?:and|or|enhancement)\b", rest, _I) or not (_LUNG.search(rest) or _sections(rest)):
+            text = rest
+            found.contrast |= _contrast_of(technique if not re.match(r"(?:and|or)\b", rest, _I) else technique + rest)
+    # 單獨成一句的檢查方式（RUL nodule. Non-contrast CT）
+    kept = []
+    for part in re.split(r"([;,.]\s+)", text):
+        if part.strip(" ;,.") and _is_technique(part):
+            found.contrast |= _contrast_of(part)
+        else:
+            kept.append(part)
+    return "".join(kept).strip(" ;,")
+
+
+def _contrast_of(text: str) -> set[str]:
+    without = _NO_CONTRAST.search(text)
+    return ({"without"} if without else set()) | ({"with"} if _CONTRAST.search(_NO_CONTRAST.sub(" ", text)) else set())
+
+
+def _is_technique(text: str) -> bool:
+    rest = _CONTRAST.sub(" ", _NO_CONTRAST.sub(" ", text))
+    return not re.sub(r"\bwithout\b", " ", _CT_WORDS.sub("", rest)).strip() and bool(_contrast_of(text) or re.search(r"\bCT\b", text, _I))
+
+
+def _to_date(text: str) -> str | None:
+    if m := re.search(_MONTH, text, _I):         # Dec 18, 2023／18 Dec 2023／2023 Dec 18
+        month = "janfebmaraprmayjunjulaugsepoctnovdec".index(m.group()[:3].lower()) // 3 + 1
+        numbers = re.findall(r"[0-9]+", text)
+        year = next(x for x in numbers if len(x) == 4)
+        return normalize_date(f"{year}/{month}/{next(x for x in numbers if len(x) < 4)}")
+    text = re.sub(r"\s+", "", text)
+    if re.fullmatch(r"[0-9]{8}", text):
+        text = f"{text[:4]}/{text[4:6]}/{text[6:]}"
+    return normalize_date(re.sub(r"[年月]", "/", text).rstrip("日"))
 
 
 # ---------- 主流程 ----------
@@ -309,109 +457,147 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         return Interpretation(strict_all)
 
     notes: list[str] = []
-    contrasts: set[str] = set()
     negatives: list[Negative] = []
-    strict_lines = [""] * len(lines)
+    strict_parts: list[tuple[int, str]] = []    # 「名稱: 內容」的部分
     loose: list[tuple[int, str]] = []
     too_long: list[_Piece] = []
-    cmp_date = rec = None
+    found = _Extracted(set(), [])
 
     for n, raw in enumerate(lines, 1):
         if not raw.strip():
             continue
-        if len(raw) > MAX_LINE and not _is_keyed(raw[:MAX_LINE]):
+        raw = _BULLET.sub("", raw).translate(_PUNCTUATION)
+        if len(raw) > MAX_LINE:
             too_long.append(_Piece(n, " ".join(raw.split()), raw=True))
             notes.append(f"第 {n} 行太長，沒有分析，照原文放在 Others，請分成一行一個發現")
             continue
-        body = _BULLET.sub("", raw)
-        if m := _COMPARISON_KEY.match(body):       # 報告上的標題；和 CMP: 相同
-            dated = _CMP_LINE.match(f"CMP {body[m.end():]}")
-            body = f"CMP: {dated.group(1) if dated else body[m.end():].strip()}"
-        technique, value = _technique(body)
-        if technique:
-            contrasts |= value
-            continue
-        if _is_keyed(body):
-            strict_lines[n - 1] = body
-            continue
-        fixed = sorted({m.group(1).lower() for m in _TYPO.finditer(body)})
+        fixed = sorted({m.group(1).lower() for m in _TYPO.finditer(raw)})
         if fixed:
-            body = _TYPO.sub(lambda m: _TYPOS[m.group(1).lower()], body)
+            raw = _TYPO.sub(lambda m: _TYPOS[m.group(1).lower()], raw)
             notes.append(f"第 {n} 行：已改正錯字 " + "、".join(f"{w} → {_TYPOS[w]}" for w in fixed))
-        if m := _CMP_LINE.match(body):
-            date = normalize_date(m.group(1))
-            if date and cmp_date is None:
-                cmp_date = date
-                continue
-        elif m := _CMP_INSIDE.search(body):
-            cmp_date = cmp_date or normalize_date(m.group(1))
-        if rec is None and _REC.match(body):
-            rec = body.strip()
-            continue
-        body = _LEVELS.sub(lambda m: f"{m.group(1)}{m.group(2)}, {m.group(1)}", body)
-        segments = _segments(" ".join(body.split()))
+        segments: list[str] = []
+        for part in _INNER_KEY.split(" ".join(raw.split())):
+            strict_part, rest = _keyed_part(n, part, found)
+            if strict_part:
+                strict_parts.append((n, strict_part))
+            rest = _LEVELS.sub(lambda m: f"{m.group(1)}{m.group(2)}, {m.group(1)}", rest)
+            segments += _segments(rest)
         if len(segments) > 1:
             notes.append(f"第 {n} 行寫了 {len(segments)} 個發現，已自動分開，請確認分得對不對")
         loose += [(n, s) for s in segments]
 
-    strict = parse_keywords("\n".join(strict_lines))
-    if strict.errors:
-        return Interpretation(strict)
-    if strict.rec and rec:
-        loose.append((len(lines), rec))
-        rec = None
-    rec = strict.rec or rec
-    if rec and not strict.rec:
-        with_rec = parse_keywords(f"rec: {rec}")
+    strict = parse_keywords("\n".join(part for _, part in strict_parts))
+    if strict.errors:                           # 換回原本的行號
+        return Interpretation(replace(strict, errors=tuple(
+            _AT_LINE.sub(lambda m: f"第 {strict_parts[int(m.group(1)) - 1][0]} 行", e) for e in strict.errors)))
+    cmp_date = found.dates[0] if found.dates else None
+    if len(set(found.dates)) > 1:
+        notes.append("Comparison：寫了不只一個日期，目前用第一個，請確認")
+    if found.rec and strict.rec:
+        loose.append((len(lines), found.rec))
+    elif found.rec:
+        with_rec = parse_keywords(f"rec: {found.rec}")
         strict = replace(strict, rec=with_rec.rec, rec_months=with_rec.rec_months)
 
     questions: list[Question] = []
     positives: list[tuple[int, str]] = []
     for n, segment in loose:
-        negative = _negative(segment)
+        if re.fullmatch(_DATE, segment.strip(" ,.:"), _I):
+            notes.append(f"第 {n} 行有一個日期看不出用途，沒有印出；如果是上一次 CT，請在前面寫 Comparison")
+            continue
+        if not strict.rec and _REC.match(segment):
+            strict = replace(strict, rec=segment)
+            continue
+        negative, rest = _negative_scope(n, segment, answers, questions, notes)
         if negative:
             negatives.append(negative)
-        else:
-            positives.append((n, segment))
+        if rest:
+            positives.append((n, rest))
     positives = _join_lines(positives, answers, questions, notes)
     pieces = [p for n, segment in positives for p in _pieces(n, segment, answers, questions, notes)]
 
-    cmp_date = strict.cmp_date or cmp_date
-    compared = next((n for n, raw in enumerate(lines, 1) if _COMPARISON.search(raw) and (strict_lines[n - 1] or any(
-        n == p.line for p in pieces))), None)
-    if compared and cmp_date is None:
-        cmp_date = _ask_date(compared, answers, questions, notes)
-    parsed = _build(strict, strict_lines, [*pieces, *too_long], cmp_date)
+    compared = next((n for n, text in sorted([*strict_parts, *((p.line, p.text) for p in pieces)]) if _COMPARISON.search(text)), None)
+    if cmp_date is None and (compared or found.bad_date):
+        cmp_date = _ask_date(found.bad_date or compared, bool(found.bad_date), answers, questions, notes)
+    parsed = _build(strict, strict_parts, [*pieces, *too_long], cmp_date)
 
-    contrast = contrasts.pop() if len(contrasts) == 1 else None
-    order = {"resected": 0, "join": 1, "cmp_date": 2, "lobe": 3}
+    contrast = next(iter(found.contrast)) if len(found.contrast) == 1 else None
+    order = {"negative": 0, "resected": 0, "join": 1, "cmp_date": 2, "lobe": 3}
     questions.sort(key=lambda q: order[q.id.split(":")[0]])
     return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes))
 
 
-def _technique(body: str) -> tuple[bool, set[str]]:
-    """只寫檢查方式或「write a … report of …」的行：不印，只取顯影劑。行內有任何發現時不算，避免丟掉內容。"""
-    without = _NO_CONTRAST.search(body)
-    rest = _NO_CONTRAST.sub(" ", body)
-    with_ = _CONTRAST.search(rest)
-    rest = _CONTRAST.sub(" ", rest)
-    value = ({"without"} if without else set()) | ({"with"} if with_ else set())
-    has_finding = bool(find_lobes(rest) or _LUNG.search(rest) or _sections(rest) or _SURGERY.search(rest) or _NECK.search(rest))
-    if _COMMAND.match(body) and not has_finding:
-        return True, value
-    return not _CT_WORDS.sub("", rest) and bool(value or re.search(r"\bCT\b", body, _I)), value
+def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
+    """（舊寫法「名稱: 內容」的部分, 其餘要拆成發現的文字）"""
+    m = _KEYED.match(part)
+    if m and _is_keyed(m.group(1), part[m.end():]):
+        key, value = m.group(1), part[m.end():].strip()
+        if key.lower() == "other":
+            return part, ""
+        if key.lower() == "rec":
+            return (part, "") if found.rec is None else (None, value)
+        value = _extract(n, value, found)
+        # LUL: GGO 4 mm, stable Bilateral bronchiectasis：後面接的是別的發現
+        first, *rest = _split_findings(f"{key} {value}") if _lobes(key) else [f"{key} {value}"]
+        return f"{key}: {first[len(key):].strip(' ,;')}", "; ".join(rest)
+    return None, _extract(n, part, found)
 
 
-def _is_keyed(body: str) -> bool:
-    """「名稱: 內容」的舊寫法。名稱是一個短字（可能是打錯的肺葉縮寫）時也交給原本的解析回報錯誤，不猜。"""
-    m = _KEYED.match(body)
-    if not m:
+_ORGAN = re.compile(r"(?:lungs?|heart|bones?|pleura|mediastinum|abdomen|liver|airways?|chest\s+wall|thyroid)", _I)
+
+
+def _is_keyed(name: str, value: str) -> bool:
+    """名稱是一個短字（可能是打錯的肺葉縮寫，例如 RUM）時也交給原本的解析回報錯誤，不猜。"""
+    key = name.lower().strip()
+    if key in ("cmp", "comparison") or _HEADING.fullmatch(f"{name}:") or _NO_CONTRAST.search(key) or key in ("ct", "hrct", "ncct") or _ORGAN.fullmatch(key):
         return False
-    key = m.group(1).lower()
+    if key in ("other", "rec"):
+        return True
     tokens = [t for t in re.split(r"[/,+&\s]+|\band\b", key) if t]
-    return (key in ("格式", "cmp", "rec", "other") or all(t in LOBES for t in tokens) or not key.isascii()
-            or (len(tokens) == 1 and len(key) <= 4) or not body[m.end():].strip()
-            or any(t in LOBES for t in tokens) and not re.search(r"\s", key))
+    return bool(tokens) and (all(t in LOBES for t in tokens) or not key.isascii() or (len(tokens) == 1 and len(key) <= 4)
+                             or any(t in LOBES for t in tokens) and not re.search(r"\s", key))
+
+
+def _negative_scope(n: int, segment: str, answers, questions, notes) -> tuple[Negative | None, str]:
+    """（否定句, 其餘的發現）。「No A, B」沒有 or／and 時看不出 B 是有還是沒有，要問。"""
+    joint = _doubtful(segment)
+    if joint:
+        head, tail = segment[:joint.start()], segment[joint.end():]
+        q = Question(_unique(questions, f"negative:{n}"), "choice", "No 後面接的其他發現，也是「沒有」嗎？", (n,),
+                     (("all", "都沒有"), ("first", "只有第一個沒有，後面的有")))
+        value = _answer(questions, q, answers)
+        if value == "first":
+            return _negative(head), tail.strip()
+        if value is None:
+            notes.append(f"第 {n} 行 No 後面接的其他發現，看不出是有還是沒有，照原文印出，請確認")
+            sections = _sections(head) or _covered(head)[0] or [LUNGS]
+            return Negative(tuple(sections), tidy(segment), False), ""
+    negative = _negative(segment)
+    return (negative, "") if negative else (None, segment)
+
+
+def _doubtful(segment: str) -> re.Match | None:
+    """「No A, B」「No A and left B」的 B 從哪裡開始；看得出都是否定時回傳 None。"""
+    if not _NEGATIVE.match(segment):
+        return None
+    if _UNSURE in segment:
+        return re.search(_UNSURE, segment)
+    for m in re.finditer(r"\s*,?\s+and\s+|\s*,\s*", segment, _I):
+        head, tail = segment[:m.start()], segment[m.end():]
+        if not _has_finding(head) or not _has_finding(tail) or _NEGATIVE.match(tail):
+            continue
+        if "and" in m.group().lower():
+            if _PLACE_WORD.match(tail) or _LEVEL.search(tail):
+                return m
+        elif _PLACE_WORD.match(tail) or not re.search(r"\b(?:or|and|nor)\b|/", tail, _I):
+            return m
+    return None
+
+
+def _unique(questions: list[Question], base: str) -> str:
+    """同一行有兩個同類問題時編號不同。"""
+    count = sum(q.id == base or q.id.startswith(base + ".") for q in questions)
+    return f"{base}.{count + 1}" if count else base
 
 
 def _answer(questions: list[Question], q: Question, answers: dict[str, str]) -> str | None:
@@ -459,7 +645,7 @@ def _pieces(n: int, segment: str, answers, questions, notes) -> list[_Piece]:
     if surgery and parts:
         last = parts[-1]
         if _FOCAL.search(last) and not _STILL_THERE.search(last) and not _elsewhere(last, surgery):
-            q = Question(f"resected:{n}", "choice", "手術前面寫的病灶，目前仍有，還是已手術切除？", (n,),
+            q = Question(_unique(questions, f"resected:{n}"), "choice", "手術前面寫的病灶，目前仍有，還是已手術切除？", (n,),
                          (("present", "目前仍有"), ("resected", "已手術切除")))
             value = _answer(questions, q, answers)
             if value == "resected":
@@ -479,6 +665,8 @@ def _pieces(n: int, segment: str, answers, questions, notes) -> list[_Piece]:
 def _elsewhere(lesion: str, surgery: str) -> bool:
     """病灶和手術的肺葉都有寫而且不同（LUL nodule s/p RUL lobectomy）：病灶一定還在，不必問。"""
     a, b = set(_lobes(lesion)), set(_lobes(surgery))
+    if not a and _LUNG_SURGERY.search(surgery) and (_NECK.search(lesion) or set(_sections(lesion)) & {BONES, HEART, ABDOMEN}):
+        return True                             # Thyroid nodule s/p RUL lobectomy
     return bool(a and b and not a & b)
 
 
@@ -522,26 +710,26 @@ def _place(n: int, text: str, answers, questions, notes) -> _Piece:
     return _Piece(n, text)
 
 
-def _ask_date(n: int, answers, questions, notes) -> str | None:
-    q = Question("cmp_date", "date", "Comparison：上一次 CT 是哪一天？（不是這次檢查的日期）", (n,))
+def _ask_date(n: int, unreadable: bool, answers, questions, notes) -> str | None:
     value = answers.get("cmp_date")
-    date = normalize_date(value) if value and value != SKIP else None
-    error = "日期無法辨識，請寫成 YYYY/MM/DD" if value and value != SKIP and not date else None
-    questions.append(replace(q, value=value, error=error))
+    date = _to_date(value) if value and value != SKIP and re.fullmatch(_DATE, value) else None
+    wrong = value and value != SKIP and not date or unreadable and not value
+    questions.append(Question("cmp_date", "date", "Comparison：上一次 CT 是哪一天？（不是這次檢查的日期）", (n,), value=value,
+                              error="日期無法辨識，請寫成 YYYY/MM/DD" if wrong else None))
     if date is None:
-        notes.append("Comparison：寫了和以前比較（例如 Stable），但沒有上一次 CT 的日期")
+        notes.append("Comparison：日期無法辨識，報告沒有印 Comparison" if unreadable
+                     else "Comparison：寫了和以前比較（例如 Stable），但沒有上一次 CT 的日期")
     return date
 
 
-def _build(strict: ParsedKeywords, strict_lines: list[str], pieces: list[_Piece], cmp_date: str | None) -> ParsedKeywords:
+def _build(strict: ParsedKeywords, strict_parts: list[tuple[int, str]], pieces: list[_Piece], cmp_date: str | None) -> ParsedKeywords:
     """依行號合併舊寫法與寬鬆寫法；同樣肺葉的寬鬆行合成一段，手術與縫線合成一項。"""
     findings: list[tuple[int, LobeFinding]] = []
     others: list[tuple[int, str, Place | None]] = []
-    for n, raw in enumerate(strict_lines, 1):
-        one = parse_keywords(raw) if raw else None
-        if one:
-            findings += [(n, f) for f in one.findings]
-            others += [(n, o, None) for o in one.other]
+    for n, part in strict_parts:
+        one = parse_keywords(part)
+        findings += [(n, f) for f in one.findings]
+        others += [(n, o, None) for o in one.other]
     by_lobes: dict[tuple[str, ...], tuple[int, list[str]]] = {}
     surgery: tuple[int, list[str]] | None = None
     for p in pieces:
