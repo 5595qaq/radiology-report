@@ -17,6 +17,7 @@ report_01:
     other: internal fixation plate, L clavicle
     rec: f/u 3m
   fields:
+    clinical_info: Follow-up for post-operative changes and assessment of lung pathology.
     stable_items: focal interlobular thickening and surgical stitch retention
   note: 原文 Recommendation 寫「Biopsy check or imaging study」，關鍵字只寫追蹤月數
 
@@ -25,7 +26,7 @@ report_02:
   keywords: |
     格式: B
   fields:
-    primary_cancer: Adenocarcinoma of sigmoid colon s/p
+    clinical_info: Adenocarcinoma of sigmoid colon s/p
     primary_cancer_short: colon cancer
   note: 全部正常；原文 Impression 第 1 條「Stable, comparing previous CT (2023/6/29)」B 沒有對應的關鍵字
 
@@ -58,9 +59,7 @@ report_05:
     other: atherosclerotic plaques, coronary artery and aortic arch
     other: cardiomegaly
     rec: clinical correlation and cardiac ultrasound
-  fields:
-    clinical_info: Chest CT
-  note: 原文沒有 CLINICAL INFORMATION，D 必填，暫填 Chest CT；原文「bilateral lower lung」寫成 RLL/LLL
+  note: 原文沒有 CLINICAL INFORMATION，留空；原文「bilateral lower lung」寫成 RLL/LLL
 
 report_06:
   format_note: E（Procedure、Lungs、Vasculature，非固定格式）
@@ -137,9 +136,7 @@ report_13:
   keywords: |
     格式: D
     RML: reticular infiltration
-  fields:
-    clinical_info: Chest CT
-  note: 原文沒有 CLINICAL INFORMATION，D 必填，暫填 Chest CT
+  note: 原文沒有 CLINICAL INFORMATION，留空
 
 report_14:
   format_note: A
@@ -150,6 +147,9 @@ report_14:
     LUL: GGO 3mm, suspicious
     rec: f/u 6m
   fields:
+    clinical_info: |
+      LUL adenocarcinoma, pT2aN0 post VATS LUL lobectomy + LLL wedge resection
+      Follow-up for post-operative changes and assessment of lung pathology.
     stable_items: focal interlobular thickening and surgical stitch retention
   note: 原文 Comparison 寫 2023/03（只有年月），Impression 寫 2024/03/07，關鍵字用 2024/03/07
 
@@ -158,7 +158,7 @@ report_15:
   keywords: |
     格式: B
   fields:
-    primary_cancer: Adenocarcinoma of sigmoid colon,s/p laparoscopic sigmoidectomy
+    clinical_info: Adenocarcinoma of sigmoid colon,s/p laparoscopic sigmoidectomy
     primary_cancer_short: colon cancer
   note: 全部正常
 
@@ -171,6 +171,9 @@ report_16:
     LLL: infiltration and GGO, likely post-op change
     rec: f/u 3-6m
   fields:
+    clinical_info: |
+      RUL/LUL adenocarcinoma, mpT1bN0 post VATS LUL lingual lobectomy
+      Follow-up for post-operative changes and assessment of lung pathology.
     stable_items: focal interlobular thickening and surgical stitch retention
 
 report_17:
@@ -181,7 +184,7 @@ report_17:
     RUL/RML/RLL/LUL/LLL: GGO opacities, stable
     other: atherosclerotic plaques, coronary artery
   fields:
-    primary_cancer: Status post colon cancer surgery
+    clinical_info: Status post colon cancer surgery
     primary_cancer_short: colon cancer
   note: 原文「both lung」寫成五個肺葉；冠狀動脈斑塊原文寫在 Mediastinum，B 沒有 other 的位置（預期組合失敗）
 

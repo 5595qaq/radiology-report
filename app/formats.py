@@ -53,10 +53,17 @@ class Section:
 
 
 @dataclass(frozen=True)
+class Header:
+    title: str | None
+    text: str
+    optional: bool = False         # 欄位沒填時印標題、內容留空並提醒（Clinical Information）；否則算錯誤
+
+
+@dataclass(frozen=True)
 class Format:
     id: str
     name: str
-    headers: tuple[tuple[str | None, str], ...]
+    headers: tuple[Header, ...]
     sections: tuple[Section, ...]
     free: bool                     # E：Findings 全由段落組成，沒有正常句
     numbered_sections: bool        # D：段落標題加編號
@@ -66,7 +73,7 @@ class Format:
 
     @property
     def placeholders(self) -> set[str]:
-        texts = [default for _, default in self.headers]
+        texts = [h.text for h in self.headers]
         texts += [s.template for s in self.sections if s.template]
         texts += [self.all_normal or "", self.recommendation[1] if self.recommendation else ""]
         return {name for t in texts for name in _fields(t)}
@@ -111,7 +118,7 @@ def _load(path: Path) -> Format:
     rec = cfg.get("recommendation")
     fmt = Format(
         id=cfg["id"], name=cfg["name"],
-        headers=tuple((h.get("title"), h["default"]) for h in cfg.get("header", [])),
+        headers=tuple(Header(h.get("title"), h["default"], bool(h.get("optional"))) for h in cfg.get("header", [])),
         sections=tuple(sections), free=free, numbered_sections=numbered,
         all_normal=(cfg.get("impression") or {}).get("all_normal"),
         recommendation=(rec["title"], rec["default"]) if rec else None,
@@ -205,9 +212,12 @@ def render(data: ReportInput) -> ReportResult:
         out.append("")
 
     # ---------- 標頭 ----------
-    for title, default in fmt.headers:
-        value = fill(default, True, title or "標頭")
-        block(title, value or "")
+    for h in fmt.headers:
+        value = fill(h.text, not h.optional, h.title or "標頭")
+        block(h.title, value or "")
+        if value is None and h.optional:
+            out.append("")   # 標題下留一行空白給醫師填
+            warnings.append(f"{h.title or '標頭'} 尚未填寫")
 
     # ---------- Findings ----------
     out.extend(["FINDINGS:" if upper else "Findings:", ""])

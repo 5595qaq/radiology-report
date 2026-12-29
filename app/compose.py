@@ -30,16 +30,14 @@ OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待�
 
 # 關鍵字輸入格式沒有涵蓋、要另外填的欄位（spec 待確認：這些欄位的寫法）。依畫面顯示順序。
 FIELD_LABELS = {
-    "primary_cancer": "原發癌（Clinic information）",
+    "clinical_info": "Clinical Information（選填）",
     "primary_cancer_short": "原發癌簡稱（Impression、Recommendation 用）",
-    "clinical_info": "CLINICAL INFORMATION",
     "stable_items": "Comparison 中穩定的項目",
 }
-# 畫面欄位旁的範例：取自醫師範例報告（report_01、02、04）的寫法。
+_MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
+# 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {
-    "primary_cancer": "Adenocarcinoma of sigmoid colon s/p",
     "primary_cancer_short": "colon cancer",
-    "clinical_info": "abnormal GGO over chest CT",
     "stable_items": "focal interlobular thickening and surgical stitch retention",
 }
 # 「報告中會寫成」套入範例時，由關鍵字帶入的欄位用的示範值
@@ -105,7 +103,7 @@ _MESSAGE_LABELS = {**FIELD_LABELS, "cmp_date": "CMP", "months": "rec 的追蹤�
 
 def _usage(fmt: Format, name: str) -> list[str]:
     """欄位在報告中的位置：設定檔的醫師原文句子套入範例（與實際輸出一致）；單獨一行的標頭只說明在哪個標題下。"""
-    places = [(title, text) for title, text in fmt.headers]
+    places = [(h.title, h.text) for h in fmt.headers]
     places += [(s.title, s.template) for s in fmt.sections if s.template]
     if fmt.all_normal:
         places.append(("Impression（全部正常時）", fmt.all_normal))
@@ -128,7 +126,8 @@ def options() -> dict:
     from app.phrases import LOBE_NAMES, PHRASE_EXAMPLES   # phrases 依賴 formats，放在函式內避免循環匯入
     return {
         "formats": [{"id": f, "name": FORMATS[f].name,
-                     "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES[n],
+                     "fields": [{"name": n, "label": FIELD_LABELS[n], "example": FIELD_EXAMPLES.get(n),
+                                 "multiline": n in _MULTILINE_FIELDS,
                                  "usage": _usage(FORMATS[f], n)} for n in input_fields(f)],
                      "example": FORMAT_EXAMPLES[f], "phrases": list(PHRASE_EXAMPLES.get(f, ()))}
                     for f in sorted(FORMATS)],

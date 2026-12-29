@@ -7,6 +7,7 @@ name: 結節（非 GGO）追蹤
 header:
   - title: "CLINICAL INFORMATION"
     default: "{clinical_info}"
+    optional: true        # 醫師自己填；沒填時印標題、內容留空
   - title: "Technique"
     default: "Axial imaging of the chest was obtained without contrast."
 

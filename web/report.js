@@ -73,21 +73,24 @@
   function renderFields() {
     const fields = formatFields[formatOf(el("keywords").value)] || [];
     const box = el("report-fields");
-    const current = [...box.querySelectorAll("input")].map((i) => i.name).join(",");
+    const current = [...box.querySelectorAll("input, textarea")].map((i) => i.name).join(",");
     if (current === fields.map((f) => f.name).join(",")) return;
     box.replaceChildren(...fields.map((f) => {
       const label = document.createElement("label");
-      const input = document.createElement("input");
+      const input = document.createElement(f.multiline ? "textarea" : "input");
+      if (f.multiline) input.rows = 2;
       input.name = f.name;
       input.autocomplete = "off";
       input.value = fieldValues[f.name] || "";
-      input.placeholder = `例：${f.example}`;
       // 範例與「報告中會寫成」一直看得到（placeholder 一打字就消失）
       const hint = document.createElement("div");
       hint.className = "field-hint";
-      const example = document.createElement("code");
-      example.textContent = f.example;
-      hint.append("例：", example);
+      if (f.example) {
+        input.placeholder = `例：${f.example}`;
+        const example = document.createElement("code");
+        example.textContent = f.example;
+        hint.append("例：", example);
+      }
       for (const usage of f.usage) {
         const line = document.createElement("div");
         line.className = "field-usage";

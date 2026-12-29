@@ -6,7 +6,8 @@ name: 非肺癌的癌症追蹤（含術後）
 
 header:
   - title: "Clinic information"
-    default: "{primary_cancer}"
+    default: "{clinical_info}"
+    optional: true        # 醫師自己填；沒填時印標題、內容留空
   - title: null
     default: "noncontrast CT of chest"
 

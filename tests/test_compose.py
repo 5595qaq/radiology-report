@@ -31,8 +31,8 @@ def ok(keywords, **kwargs) -> str:
 # ---------- 欄位 ----------
 
 def test_input_fields_exclude_those_from_keywords():
-    assert input_fields("A") == ["stable_items"]
-    assert input_fields("B") == ["primary_cancer", "primary_cancer_short"]
+    assert input_fields("A") == ["clinical_info", "stable_items"]
+    assert input_fields("B") == ["clinical_info", "primary_cancer_short"]
     assert input_fields("C") == []
     assert input_fields("D") == ["clinical_info"]
     assert input_fields("E") == []
@@ -47,7 +47,8 @@ def test_api_options_formats_fields_and_lobes():
         assert f["name"] == FORMATS[f["id"]].name
         assert f["example"]
     a = body["formats"][0]
-    assert [x["name"] for x in a["fields"]] == ["stable_items"] and a["fields"][0]["label"]
+    assert [x["name"] for x in a["fields"]] == ["clinical_info", "stable_items"]
+    assert all(x["label"] for x in a["fields"])
     assert any("post-op thickening + stitches, stable" in p for p in a["phrases"])
     assert {x["abbr"] for x in body["lobes"]} >= {"RUL", "RML", "RLL", "LUL", "LLL"}
     assert all(x["name"] for x in body["lobes"])
@@ -116,7 +117,7 @@ def test_format_d_lobes_go_into_lungs_and_other_into_others():
 
 
 def test_format_b_lobe_replaces_lung_normal_sentence_with_warning():
-    result = run("格式: B\nRUL: nodule\n", fields={"primary_cancer": "colon ca", "primary_cancer_short": "colon"},
+    result = run("格式: B\nRUL: nodule\n", fields={"clinical_info": "colon ca", "primary_cancer_short": "colon"},
                  paragraphs=[lobe("Right Upper Lobe", "A nodule.")], impression=["x"])
     assert "Lungs and Pleura:\r\nA nodule.\r\n" in result.text
     assert "The lungs are clear" not in result.text
@@ -124,17 +125,19 @@ def test_format_b_lobe_replaces_lung_normal_sentence_with_warning():
 
 
 def test_format_b_other_has_no_place_is_error():
-    result = run("格式: B\nother: plate\n", fields={"primary_cancer": "x", "primary_cancer_short": "y"},
+    result = run("格式: B\nother: plate\n", fields={"clinical_info": "x", "primary_cancer_short": "y"},
                  paragraphs=[other("Plate.")])
     assert result.text is None
     assert any("other" in e for e in result.errors)
 
 
-def test_missing_header_field_error_uses_label():
-    result = run("格式: D\nRML: x\n", paragraphs=[lobe("Right Middle Lobe", "x")], impression=["x"])
-    assert result.text is None
-    assert any("CLINICAL INFORMATION" in e for e in result.errors)
-    assert not any("clinical_info" in e for e in result.errors)
+@pytest.mark.parametrize("fmt", ["A", "B", "D"])
+def test_clinical_info_is_optional(fmt):
+    """Clinical Information 留給醫師填：沒填也產生報告，只提醒。"""
+    result = run(f"格式: {fmt}\nRML: x\n", paragraphs=[lobe("Right Middle Lobe", "x")], impression=["x"])
+    assert result.errors == ()
+    assert sum("尚未填寫" in w for w in result.warnings) == 1
+    assert not any("clinical_info" in w for w in result.warnings)
 
 
 def test_format_e_keeps_input_order():
@@ -242,7 +245,7 @@ def test_api_compose():
 def test_api_compose_does_not_echo_or_log_content(caplog):
     caplog.set_level("INFO")
     body = client.post("/api/report/compose", json={
-        "keywords": f"格式: B\n{SENTINEL}: x\n", "fields": {"primary_cancer": SENTINEL},
+        "keywords": f"格式: B\n{SENTINEL}: x\n", "fields": {"clinical_info": SENTINEL},
         "paragraphs": [other(SENTINEL)], "impression": [SENTINEL]}).json()
     assert body["errors"]
     assert SENTINEL not in str(body["errors"]) and SENTINEL not in str(body["warnings"])
@@ -314,9 +317,9 @@ def test_char_limit_counts_free_text_and_form_together():
 
 
 def test_free_text_errors_still_reported_with_form():
-    result = run("格式: D\nRML: x\n", paragraphs=[lobe("Right Middle Lobe", "x")], impression=["x"],
-                 lung_form=FORM)
-    assert result.text is None and any("CLINICAL INFORMATION" in e for e in result.errors)
+    result = run("格式: A\nCMP: 2023/12/18\nRML: x\n", paragraphs=[lobe("Right Middle Lobe", "x")],
+                 impression=["x"], lung_form=FORM)
+    assert result.text is None and any("Comparison" in e for e in result.errors)
 
 
 def test_api_compose_lung_form_validation_prefixed():
@@ -340,7 +343,10 @@ def test_every_field_has_example_and_usage():
     body = client.get("/api/report/options").json()
     for f in body["formats"]:
         for field in f["fields"]:
-            assert field["example"], field["name"]
+            if field["name"] == "clinical_info":   # 留給醫師填，不放範例；可以寫多行
+                assert field["example"] is None and field["multiline"] is True
+            else:
+                assert field["example"] and field["multiline"] is False
             assert field["usage"], field["name"]
             for usage in field["usage"]:
                 assert "{" not in usage and "}" not in usage
@@ -358,8 +364,10 @@ def test_usage_is_config_sentence_with_example_filled_in():
     assert any(f"as indicated for {short['example']}." in u for u in short["usage"])
     assert any("No evidence of pulmonary metastases" in u for u in short["usage"])
     # 單獨一行的標頭欄位：說明印在哪個標題下
-    assert fields["primary_cancer"]["usage"] == ["印在報告最上面「Clinic information:」的下一行"]
-    assert fields["clinical_info"]["usage"] == ["印在報告最上面「CLINICAL INFORMATION:」的下一行"]
+    usages = {f["id"]: x["usage"] for f in body["formats"] for x in f["fields"] if x["name"] == "clinical_info"}
+    assert usages == {"A": ["印在報告最上面「Clinical Information:」的下一行"],
+                      "B": ["印在報告最上面「Clinic information:」的下一行"],
+                      "D": ["印在報告最上面「CLINICAL INFORMATION:」的下一行"]}
 
 
 def test_field_examples_compose_into_report_verbatim():
@@ -367,6 +375,6 @@ def test_field_examples_compose_into_report_verbatim():
     from app.compose import FIELD_EXAMPLES
     body = client.get("/api/report/options").json()
     usages = {x["name"]: x["usage"] for f in body["formats"] for x in f["fields"]}
-    text = ok("格式: B\n", fields={n: FIELD_EXAMPLES[n] for n in input_fields("B")})
+    text = ok("格式: B\n", fields={n: FIELD_EXAMPLES[n] for n in input_fields("B") if n in FIELD_EXAMPLES})
     for usage in usages["primary_cancer_short"]:
         assert usage.split("：", 1)[1] in text

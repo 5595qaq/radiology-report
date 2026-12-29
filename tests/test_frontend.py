@@ -246,6 +246,8 @@ def test_report_fields_show_example_and_usage():
     render = code[code.index("function renderFields()"):code.index("// ---------- 格式選擇與關鍵字寫法")]
     assert "f.example" in render and "f.usage" in render
     assert "field-hint" in render
+    assert "if (f.example)" in render        # 沒有範例的欄位（Clinical Information）不顯示「例：」
+    assert "f.multiline" in render and 'querySelectorAll("input, textarea")' in render
 
 
 def test_report_format_line_accepts_fullwidth_like_backend():
