@@ -55,7 +55,7 @@ def test_no_growth_is_a_known_lesion(line):
 
 def test_question_ids_do_not_move_when_another_answer_changes():
     text = "Rt lung nodule post Rt VATS; Rt lung consolidation"
-    before = [q.id for q in interpret(text).questions if q.id.startswith("lobe")]
+    before = [q.id for q in interpret(text, {"resected:1": "present"}).questions if q.id.startswith("lobe")]
     assert len(before) == 2
     after = [q.id for q in interpret(text, {"resected:1": "resected"}).questions if q.id.startswith("lobe")]
     assert after == before[1:]

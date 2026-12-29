@@ -180,6 +180,7 @@ class Question:
     required: bool = False
     value: str | None = None                   # 目前的答案；skip 表示略過
     error: str | None = None
+    quick: tuple[str, str] | None = None       # 按一下就送出的組合答案（值, 標籤）；只提供選項，不預先帶入
 
 
 @dataclass(frozen=True)
@@ -797,13 +798,19 @@ def _pieces(n: int, key: str, segment: str, answers, questions, notes) -> list[_
             elif value is None:
                 notes.append(f"第 {n} 行看不出病灶是否已切除，照原文印出，請確認")
                 parts.pop()
-                raw = _place(n, f"{key}-{len(parts)}", last, answers, questions, notes)
+                # 還不知道病灶在不在：先不問哪一葉
+                raw = _place(n, f"{key}-{len(parts)}", last, answers, questions, notes, ask_lobe=False)
                 raw.text, raw.raw = f"{last} {surgery}", True
                 return [*(_place(n, f"{key}-{i}", p, answers, questions, notes) for i, p in enumerate(parts)), raw]
-    out += [_place(n, f"{key}-{i}", p, answers, questions, notes) for i, p in enumerate(parts)]
+    # 手術緊接在最後一個發現後面，手術部位只提供給那一個
+    out += [_place(n, f"{key}-{i}", p, answers, questions, notes, surgery=surgery if i == len(parts) - 1 else "")
+            for i, p in enumerate(parts)]
     if surgery:
         out.append(_place_surgery(n, f"{key}-s", surgery, answers, questions, notes))
     return out
+
+
+_WHOLE_LOBE = re.compile(r"\b(?:bi)?lobectom\w*|\bpneumonectom\w*", _I)
 
 
 def _elsewhere(lesion: str, surgery: str) -> bool:
@@ -820,7 +827,15 @@ def _place_surgery(n: int, key: str, text: str, answers, questions, notes) -> _P
     return _Piece(n, text, section=LUNGS, surgery=True)
 
 
-def _place(n: int, key: str, text: str, answers, questions, notes) -> _Piece:
+def _surgery_lobes(surgery: str, side: str) -> tuple[str, ...]:
+    """病灶可能還在的手術部位（同一側的肺葉）。整葉或全肺切除後不會還在那裡，不提供。"""
+    if _WHOLE_LOBE.search(surgery):
+        return ()
+    lobes = _lobes(surgery)
+    return lobes if all(side_of(a) == side.lower() for a in lobes) else ()
+
+
+def _place(n: int, key: str, text: str, answers, questions, notes, ask_lobe: bool = True, surgery: str = "") -> _Piece:
     text = text.strip(" ,")
     lobes, sections = _lobes(text), _sections(text)
     if lobes:
@@ -838,11 +853,14 @@ def _place(n: int, key: str, text: str, answers, questions, notes) -> _Piece:
     if _SURGERY.search(text) and not _LUNG.search(text):
         return _Piece(n, text, section=LUNGS, surgery=True)
     if _LUNG.search(text):
-        if side in ("Right", "Left"):
+        if ask_lobe and side in ("Right", "Left"):
+            word = "右" if side == "Right" else "左"
+            question, quick = f"這個肺部發現只寫了{word}側，在哪一葉？（選填）", None
+            if operated := _surgery_lobes(surgery, side):
+                question = f"手術部位寫了 {'/'.join(operated)}，但病灶只寫了{word}側。目前的病灶在哪一葉？（選填）"
+                quick = (",".join(operated), f"和手術部位相同（{'、'.join(operated)}）")
             choices = tuple((a, a) for a in LOBES.values() if side_of(a) == side.lower())
-            value = _answer(questions, Question(f"lobe:{key}", "multi",
-                                                f"這個肺部發現只寫了{'右' if side == 'Right' else '左'}側，在哪一葉？（選填）",
-                                                (n,), choices), answers)
+            value = _answer(questions, Question(f"lobe:{key}", "multi", question, (n,), choices, quick=quick), answers)
             if value:
                 return _Piece(n, text, lobes=tuple(value.split(",")))
         return _Piece(n, text, section=LUNGS, side=side)

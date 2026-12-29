@@ -239,7 +239,8 @@ def questions(interp: Interpretation, fields: dict[str, str]) -> list[dict]:
                 continue
         out.append({"id": q.id, "kind": q.kind, "text": q.text, "lines": list(q.lines),
                     "choices": [{"value": v, "label": t} for v, t in q.choices], "field": q.field,
-                    "required": q.required, "value": q.value, "error": q.error})
+                    "required": q.required, "value": q.value, "error": q.error,
+                    "quick": list(q.quick) if q.quick else None})
     return out
 
 
