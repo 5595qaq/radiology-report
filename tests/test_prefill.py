@@ -217,6 +217,58 @@ def test_count_word_of_the_mass_is_not_the_metastasis():
     assert form("RUL solitary mass 3 cm with bone metastasis")["m"] == []
 
 
+# ---------- 第二輪 code review：寫在另一行的發現 ----------
+
+CLEAR = "RUL mass 3 cm\nNo lymphadenopathy\nNo distant metastasis\n"
+
+
+@pytest.mark.parametrize("text", [
+    "Pericardial effusion, likely malignant", "Pleural effusion, suspicious for malignancy", "Adrenal nodule, likely malignant",
+    "Osteolytic lesion in T8, likely malignant", "Multiple liver nodules, suspicious for malignancy", "Malignant ascites", "Liver nodule 2 cm",
+])
+def test_possible_spread_leaves_m_blank(text):
+    assert form(CLEAR + text)["m"] == []
+
+
+@pytest.mark.parametrize("text", [
+    "RLL spiculated nodule 8 mm, likely metastasis", "RLL satellite nodule, likely metastasis", "Phrenic nerve palsy", "SVC syndrome",
+    "Horner syndrome", "Right brachial plexus encroachment", "Bronchial cutoff", "Mediastinal mass",
+])
+def test_unrecognised_other_finding_leaves_t_blank(text):
+    assert form(CLEAR + text)["t"] == []
+
+
+@pytest.mark.parametrize("text", ["Emphysema", "Coronary artery calcification", "Calcified nodule in LLL", "Renal cyst", "Thoracic spondylosis",
+                                  "Gallstones", "Mild cardiomegaly"])
+def test_harmless_findings_do_not_block(text):
+    f = form(CLEAR + text)
+    assert (f["t"], f["n"], f["m"]) == (["T1c"], ["N0"], ["M0"])
+
+
+def test_no_other_metastasis_is_not_m0():
+    f = form("RUL mass 3 cm\nNo other distant metastasis\nNo other lymphadenopathy")
+    assert f["n"] == [] and f["m"] == []
+
+
+def test_soft_tissue_part_of_bone_metastasis_is_not_another_organ():
+    assert form("RUL mass 3 cm\nSolitary rib metastasis with soft tissue mass")["m"] == []
+
+
+@pytest.mark.parametrize("word", ["unlikely malignant", "r/o malignancy", "possible malignancy"])
+def test_uncertain_malignancy_is_not_the_primary(word):
+    assert form(f"RUL mass 5 cm\nLLL nodule 8 mm, {word}")["location"] == []
+
+
+@pytest.mark.parametrize("text", ["RUL mass 3,2 cm", "RUL: mass 3,2 cm"])
+def test_decimal_comma_is_unclear(text):
+    assert form(text)["size_cm"] is None
+
+
+def test_metastases_in_both_lungs_with_ipsilateral_lobe():
+    f = form("RUL mass 3 cm\nRLL and LLL nodules, likely metastases")
+    assert "T4_nodule" in f["t"] and f["m"] == ["M1a"]
+
+
 # ---------- API ----------
 
 def test_api():

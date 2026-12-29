@@ -191,6 +191,7 @@ async function loadOriginal() {
   }
   originalText = text;
   fillForm(result.form);
+  document.dispatchEvent(new Event("original-loaded"));   // report.js：勾選已換成原勾選表的內容
   schedule();
 }
 

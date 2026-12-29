@@ -442,7 +442,8 @@
     if (data.result) {
       draft.result = data.result;
       renderDraft();
-      compose();
+      if (prefilling) updateCopy();      // 勾選回來後會組合，不先用舊的勾選
+      else compose();
       return;
     }
     pollTimer = setTimeout(() => poll(seq), POLL_MS);
@@ -460,6 +461,7 @@
       return;
     }
     prefilling = true;
+    composeOk = false;                   // 用新的勾選重新組合之前不能複製
     updateCopy();
     const data = await request("/api/lung-form/prefill", { text: draft.keywords, answers });
     if (seq !== prefillSeq) return;
@@ -468,6 +470,12 @@
     // 沒有結果時也要清掉沒動過的欄位，避免留下上一份的勾選
     const current = readForm();
     const next = { ...(data.form || {}) };
+    const same = (a, b) => String(a || "") === String(b || "");
+    // 醫師改過大小或部位：伺服器依原本的大小、部位判斷的分期不能用
+    const moved = manualGroups.has("location") && !same(current.location, next.location);
+    const resized = manualGroups.has("size") && !same(current.size_cm, next.size_cm);
+    const dropped = moved ? ["t", "n", "m"] : resized ? ["t"] : [];
+    for (const group of dropped) next[group] = [];
     for (const group of [...manualGroups]) {
       next[group] = current[group];
       if (group === "size") next.size_cm = current.size_cm;
@@ -475,13 +483,27 @@
     }
     fillForm(next);
     schedule();                        // app.js：更新勾選表分頁的預覽
-    const notes = (data.notes || []).filter((n) => !manualGroups.has(n.field));
+    const notes = (data.notes || []).filter((n) => !manualGroups.has(n.field) && !dropped.includes(n.field));
     showNotes([
       ...(data.errors || []).map((text) => ({ text, filled: false })),
       ...(manualGroups.size ? [{ text: "手動改過的勾選照舊保留，沒有自動更改；請確認是同一位病人", filled: false }] : []),
+      ...(dropped.some((g) => !manualGroups.has(g)) ? [{ text: STAGE_NOTE, filled: false }] : []),
       ...notes,
     ]);
     compose();
+  }
+
+  const STAGE_NOTE = "改過大小或部位，原本依輸入勾選的分期已取消，請自行勾選";
+
+  // 改了大小或部位：取消依舊內容自動勾的分期（醫師手動勾的保留）
+  function dropAutoStage(group) {
+    if (!el("attach-lung-form").checked || !draft) return;
+    const affected = { size: ["t"], location: ["t", "n", "m"] }[group] || [];
+    const boxes = affected.filter((g) => !manualGroups.has(g))
+      .flatMap((g) => [...document.querySelectorAll(`input[name="${g}"]:checked`)]);
+    if (!boxes.length) return;
+    for (const box of boxes) box.checked = false;
+    showNotes([{ text: STAGE_NOTE, filled: false }]);
   }
 
   function showNotes(notes) {
@@ -507,6 +529,7 @@
     const group = FORM_GROUPS[event.target.id] || event.target.name;
     if (!group) return;
     manualGroups.add(group);
+    dropAutoStage(group);
     copiedGroups.delete(group);          // 複製之後才填的，屬於下一份
   }
 
@@ -760,7 +783,7 @@
       setTimeout(prefillAndCompose, 0);  // app.js 的 setMode 可能比較晚註冊，等 mode 改好
     });
     el("copy").addEventListener("click", markFormCopied);     // 勾選表分頁自己的複製
-    el("load-original").addEventListener("click", forgetManual);   // 勾選換成原勾選表的內容
+    document.addEventListener("original-loaded", forgetManual);   // 讀入成功才算，失敗時勾選沒變   // 勾選換成原勾選表的內容
     el("mode-revise").addEventListener("click", recomposeForm);
     el("clear").addEventListener("click", () => { forgetManual(); showNotes([]); recomposeForm(); });
     el("goto-lung").addEventListener("click", () => showApp("lung"));
