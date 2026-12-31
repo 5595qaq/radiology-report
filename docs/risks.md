@@ -5,7 +5,7 @@
 | 風險 | 可能性 | 影響 | 對策 |
 | --- | --- | --- | --- |
 | 寬鬆輸入被規則放錯段落，或把目前仍有的病灶當成已切除 | 中 | 高 | 看不出來就提問或照原文印，不猜；只有醫師回答「已手術切除」才拿掉病灶；看不出部位的放 Others 並提醒；詞表待醫師確認（spec）；醫師審閱後才簽發 |
-| 統一格式沒有輸入異常時，依檢查目的印的 Impression 不是醫師原文，等於替醫師寫下陰性結論 | 中 | 高 | Findings 不再自動印正常句，只印醫師寫的（2026/12/31）；Impression 由醫師選檢查目的才印，沒選就留空；上線前由醫師逐句確認（spec C 類）；醫師審閱後才簽發 |
+| 醫師以為沒寫的部位會自動補正常句（改版前的行為），貼出的報告少了該寫的正常描述或 Impression | 中 | 中 | 輸入框與試用說明寫明只印寫到的內容；沒有輸入異常時提醒 Impression 要自行填寫；醫師審閱後才簽發 |
 | mkcert 的 CA 私鑰（`rootCA-key.pem`）外流：已安裝這個 CA 的醫師電腦會信任拿到私鑰的人做的任何網站憑證 | 低 | 高 | 私鑰只留在 Mac mini（`mkcert -CAROOT` 的資料夾），醫師電腦只安裝 `rootCA.pem`；Mac mini 本身不執行 `mkcert -install`，不信任這個 CA（`docs/deploy.md`「連線網址與 HTTPS」）；院內有 CA 時改用院內的憑證，不必安裝自建 CA |
 | LLM 改變判讀的語氣而逐句比對抓不到：關鍵字以逗號拆成多項，`R/O infection, inflammation or metastasis` 被拆開後寫成「Rule out infection… Inflammation or metastasis is suggested」（反向測試 report_09）；`pneumonia` 寫成「Pneumonia is suspected」 | 中 | 中 | 比對只看大小、日期、部位與發現詞，不看語氣；醫師審閱時把關。R/O 等鑑別診斷已改為不拆項，並在 prompt 要求列為可能性；逐句比對新增不確定語氣的比對，加了或漏了 suspected、likely 等都會標示（2026/12/22）。肯定說法（consistent with）不比對，仍靠醫師審閱 |
 | 正常句與異常描述矛盾（例如 Others 段寫淋巴結腫大，縱隔段仍印 No lymphadenopathy），醫師沒細看就貼上 | 中 | 高 | 統一格式不再自動印正常句（2026/12/31），只剩醫師自己寫的句子互相矛盾，或明寫格式 A–D 時；報告檢查第 4 項提醒並指向該正常句；長期需醫師提供拆開的正常句，有異常時不印（spec 待醫師確認） |

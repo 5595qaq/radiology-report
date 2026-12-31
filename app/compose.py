@@ -32,8 +32,6 @@ OTHERS_TITLE = "Others"   # 格式 D 的醫師原文標題；A、C 借用（待�
 # 關鍵字輸入格式沒有涵蓋、要另外填的欄位（spec 待確認：這些欄位的寫法）。依畫面顯示順序。
 FIELD_LABELS = {
     "contrast": "顯影劑（必選）",
-    "purpose": "檢查目的（沒有輸入任何異常時，用來寫 Impression）",
-    "symptom": "症狀（檢查目的選「因症狀檢查」時填，寫英文）",
     "clinical_info": "Clinical Information（選填）",
     "primary_cancer_short": "原發癌簡稱（Impression、Recommendation 用）",
     "stable_items": "Comparison 中穩定的項目",
@@ -41,15 +39,11 @@ FIELD_LABELS = {
 # 由醫師點選的欄位：(值, 畫面文字)。沒有預設值：選錯會寫錯檢查方式，所以不猜
 FIELD_CHOICES = {
     "contrast": (("without", "無顯影劑（non-contrast）"), ("with", "有顯影劑（contrast）")),
-    "purpose": tuple((k, p["label"]) for k, p in FORMATS[UNIFIED].purposes.items()),
 }
-_CANCER = re.compile(r"\b(?:cancers?|ca|\w*carcinomas?|malignan\w*|metasta\w*|meta|tumou?rs?|\w*lymphoma|\w*sarcoma|leuk[ae]*mia"
-                     r"|myeloma|melanoma|HCC|NSCLC|SCLC|SCC|RCC)\b|癌|腫瘤|惡性|轉移|白血病", re.IGNORECASE)
-ASKED_FIELDS = {"contrast", "purpose", "symptom"}   # 不放在固定欄位，需要時才問（questions()）
+ASKED_FIELDS = {"contrast"}   # 不放在固定欄位，需要時才問（questions()）
 _MULTILINE_FIELDS = {"clinical_info"}   # 醫師常寫兩行（report_14、16）
 # 畫面欄位旁的範例：取自醫師範例報告（report_01、02）的寫法。clinical_info 留給醫師填，不放範例。
 FIELD_EXAMPLES = {
-    "symptom": "chest pain",
     "primary_cancer_short": "colon cancer",
     "stable_items": "focal interlobular thickening and surgical stitch retention",
 }
@@ -131,9 +125,6 @@ def _usage(fmt: Format, name: str) -> list[str]:
     if name == "contrast":
         by = [h.title for h in fmt.headers if h.by_contrast]
         return [f"會改變這一段的內容：{'、'.join(by)}"]
-    if name == "purpose":
-        return ["沒有輸入任何異常時，Impression 依這一項寫；有輸入異常時不使用"]
-    places += [(f"Impression（{p['label']}）", p["text"]) for p in fmt.purposes.values()]
     for title, text in places:
         if f"{{{name}}}" not in text:
             continue
@@ -213,7 +204,7 @@ def _add_negatives(fmt: Format, interp: Interpretation, sections: dict[str, str]
 
 
 def questions(interp: Interpretation, fields: dict[str, str]) -> list[dict]:
-    """畫面要問的補充問題：欄位類（顯影劑、檢查目的、症狀）加上輸入中意思不明的地方。
+    """畫面要問的補充問題：顯影劑，加上輸入中意思不明的地方。
     還沒回答的最多同時列 MAX_OPEN 題，其餘在提醒中說明。"""
     parsed = interp.parsed
     if parsed.errors or parsed.format != UNIFIED:
@@ -223,12 +214,6 @@ def questions(interp: Interpretation, fields: dict[str, str]) -> list[dict]:
         asked.append(Question("contrast", "choice", "有沒有打顯影劑？（必答）", choices=FIELD_CHOICES["contrast"],
                               field=True, required=True, value=fields.get("contrast")))
     asked += interp.questions
-    if not parsed.findings and not parsed.other:
-        asked.append(Question("purpose", "choice", "沒有輸入異常。這次為什麼做檢查？（用來寫 Impression）",
-                              choices=FIELD_CHOICES["purpose"], field=True, value=fields.get("purpose")))
-        if fields.get("purpose") == "symptom":
-            asked.append(Question("symptom", "text", "是什麼症狀？（英文，例如 chest pain）", field=True,
-                                  value=fields.get("symptom")))
     out, still_open = [], 0
     for q in asked:
         if q.value is None or q.error:
@@ -240,26 +225,6 @@ def questions(interp: Interpretation, fields: dict[str, str]) -> list[dict]:
                     "required": q.required, "value": q.value, "error": q.error,
                     "quick": list(q.quick) if q.quick else None})
     return out
-
-
-def _all_normal_impression(fmt: Format, fields: dict[str, str], has_form: bool) -> tuple[str | None, list[str]]:
-    """沒有輸入任何異常時的 Impression（U）：依醫師選的檢查目的；資訊不足就留空並說明原因，不猜。"""
-    if has_form:
-        return None, ["附了肺癌勾選表但沒有輸入異常，Impression 不寫「沒有異常」的結論，請自行填寫"]
-    purpose = fmt.purposes.get(fields.get("purpose", ""))
-    if purpose is None:
-        return None, ["沒有選檢查目的，Impression 留空"]
-    symptom = fields.get("symptom", "").rstrip(" .。")
-    if "{symptom}" in purpose["text"] and not symptom:
-        return None, ["檢查目的是「因症狀檢查」但沒有填症狀，Impression 留空"]
-    warnings = [purpose["note"]] if "note" in purpose else []
-    if fields["purpose"] == "general" and _CANCER.search(fields.get("clinical_info", "")):
-        warnings.append("Clinical Information 提到癌症，但檢查目的選「一般檢查，無癌症病史」，請確認")
-    lines = [purpose["text"].format(symptom=symptom)]
-    if "cmp_date" in fields and fmt.all_normal_compared:
-        lines.append(fmt.all_normal_compared.format(cmp_date=fields["cmp_date"]))
-        warnings.append("有 Comparison 日期，Impression 已寫「No significant change」，請確認與舊片相比確實沒有變化")
-    return "\n".join(lines), warnings   # 同一條、不編號
 
 
 def compose(req: ComposeRequest) -> ReportResult:
@@ -322,18 +287,11 @@ def compose(req: ComposeRequest) -> ReportResult:
             warnings.append(f"{'、'.join(replaced)} 有異常，所以沒有印{'這幾段' if len(replaced) > 1 else '這一段'}的正常句。"
                             "其他部分如果正常、想寫進報告，請自己加一行，例如 No consolidation")
 
-    if fmt.purposes and fields.get("purpose", next(iter(fmt.purposes))) not in fmt.purposes:
-        errors.append("檢查目的不正確，請重新選擇")
-
     # ---------- Impression 與 Recommendation ----------
     impression = [i for i in req.impression if i.strip()]
-    if fmt.purposes and not entered:
-        warnings.append("沒有輸入任何異常，Findings 只印您寫的正常描述，請確認" if interp.negatives
-                        else "沒有輸入任何發現，Findings 沒有內容，請確認")
-        if not impression:
-            text, notes = _all_normal_impression(fmt, fields, req.lung_form is not None)
-            impression = [text] if text else []
-            warnings += notes
+    if fmt.id == UNIFIED and not entered:          # 不代寫「沒有異常」「沒有變化」的結論
+        found = "Findings 只印您寫的正常描述" if interp.negatives else "Findings 沒有內容"
+        warnings.append(f"沒有輸入任何異常，{found}，Impression 請自行填寫")
     _add_negatives(fmt, interp, sections)
     tail = apply_phrases(parsed).impression_tail
     impression_tail = None

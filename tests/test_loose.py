@@ -290,12 +290,12 @@ def test_negative_does_not_swallow_a_finding(line):
     assert [f.lobes for f in parsed.findings] == [("RUL",)]
 
 
-def test_only_negatives_counts_as_no_abnormality():
-    interp = interpret("non-contrast\nNo cardiomegaly\nLungs are clear")
-    assert ids(interp) == ["purpose"]
-    assert ids(interp, {"purpose": "symptom"}) == ["purpose", "symptom"]
-    text = draft("non-contrast\nNo cardiomegaly", fields={"purpose": "general"}).text
-    assert text.endswith("Impression:\r\nNo acute abnormality in the chest.")
+def test_only_negatives_leaves_impression_blank():
+    text = "non-contrast\nCMP: 2023/12/18\nNo cardiomegaly\nLungs are clear"
+    assert ids(interpret(text)) == []                       # 不問檢查目的
+    result = draft(text)
+    assert result.text.endswith("\r\n\r\nImpression:")
+    assert any("Impression 請自行填寫" in w for w in result.warnings)
 
 
 # ---------- 顯影劑 ----------
@@ -424,7 +424,7 @@ def test_drafts_api_returns_questions():
     assert [q["id"] for q in data["questions"]] == ["resected:2.2", "join:4"]
     assert data["result"]["paragraphs"][0]["section"] == "lungs"
     data = client.post("/api/drafts/questions", json={"text": "", "fields": {"contrast": "with"}}).json()
-    assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with"), ("purpose", None)]
+    assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with")]
 
 
 def test_very_long_input_is_fast_and_kept():

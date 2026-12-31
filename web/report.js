@@ -209,7 +209,7 @@
 
   async function answer(q, value) {
     if (!draft || keywordsChanged()) return;
-    if (q.field) {                          // 顯影劑、檢查目的、症狀：只重新組合報告
+    if (q.field) {                          // 顯影劑：只重新組合報告
       fieldValues[q.id] = value;
       composeOk = false;                    // 新結果回來前不能複製舊的內容
       updateCopy();
@@ -234,7 +234,7 @@
     return { text: keywords, answers, fields: currentFields(formatOf(keywords)) };
   }
 
-  // 換下一份時清掉答案與顯影劑、檢查目的，重新提問，避免用到上一位病人的
+  // 換下一份時清掉答案與顯影劑，重新提問，避免用到上一位病人的
   function forgetAnswers() {
     for (const id of Object.keys(answers)) delete answers[id];
     for (const f of Object.values(formatFields).flat()) if (f.asked) delete fieldValues[f.name];

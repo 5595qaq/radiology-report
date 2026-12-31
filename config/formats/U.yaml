@@ -61,30 +61,7 @@ findings:
 
 impression:
   numbered: true
-  # 沒有輸入任何異常時的 Impression：依醫師選的檢查目的（欄位 purpose），沒選就留空並提醒。
-  # 全部 [暫定]。寫 in the chest：胸部 CT 沒掃到腦部、骨盆與大部分腹部，不能對全身下結論。
-  all_normal_by_purpose:
-    general:
-      label: "一般檢查，無癌症病史"
-      text: "No acute abnormality in the chest."
-    symptom:
-      label: "因症狀檢查"
-      text: "No CT findings in the chest to explain the patient's {symptom}."
-    suspected:
-      label: "懷疑癌症或找原發病灶"
-      text: "No CT evidence of malignancy in the chest."
-    follow_up:
-      label: "癌症追蹤（沒有開過胸部手術）"
-      text: "No CT evidence of recurrent or metastatic disease in the chest."
-    follow_up_chest_surgery:
-      label: "胸部腫瘤術後追蹤"
-      text: "No CT evidence of recurrent or metastatic disease in the chest."
-    staging:
-      label: "已知癌症，初次分期"
-      text: "No CT evidence of nodal or distant metastasis in the chest."
-      note: "初次分期的原發腫瘤要另外寫一句；單靠胸部 CT 不能下完整的 M0 結論"
-  # 有 CMP 時接在下一行
-  all_normal_compared: "No significant change since {cmp_date}."
+  # 沒有輸入異常時留空並提醒，不代寫結論（使用者決定 2026/12/31）。
 
 recommendation:
   title: "Recommendation"

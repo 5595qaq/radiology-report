@@ -26,7 +26,7 @@ Impression:
 ```
 
 - **Clinical Information** 留空由您填寫，也可以在畫面上先輸入。
-- **Impression**：系統會問這次為什麼做檢查，再寫對應的句子；略過就留空並提醒，見問題 2。
+- **Impression**：沒有輸入異常時留空並提醒，請您自己寫。
 
 ## 範例二：有顯影劑
 
@@ -82,22 +82,9 @@ Continue clinical follow-up. Another imaging study may be warranted in 3 months.
    | Technique（無顯影劑）第二句 ★ | `Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.` |
    | Technique（有顯影劑）★ | `CT of the chest with IV contrast.` |
 
-2. **沒有任何異常時，Impression 這樣寫可以嗎？** 由您在畫面上選檢查目的，系統印對應的句子。全部都不是您的原文 ★。
-
-   | 檢查目的 | Impression |
-   | --- | --- |
-   | 一般檢查，無癌症病史 | `No acute abnormality in the chest.` |
-   | 因症狀檢查 | `No CT findings in the chest to explain the patient's （症狀）.` |
-   | 懷疑癌症或找原發病灶 | `No CT evidence of malignancy in the chest.` |
-   | 癌症追蹤（沒有開過胸部手術） | `No CT evidence of recurrent or metastatic disease in the chest.` |
-   | 胸部腫瘤術後追蹤 | 同上一列 |
-   | 已知癌症，初次分期 | `No CT evidence of nodal or distant metastasis in the chest.`（原發腫瘤由您另外寫） |
-
-   有填舊片日期時，下一行會再印 `No significant change since （日期）.`，並提醒您確認。
-
-3. **癌症追蹤的專用句要怎麼處理？** 我們建議由您勾選才印，目前不會印：
+2. **癌症追蹤的專用句要怎麼處理？** 我們建議由您勾選才印，目前不會印：
    - `No evidence of pulmonary metastases in a patient with a history of … status post-surgical resection.`
    - `There are no lytic or sclerotic lesions suggestive of osseous metastases.`
-4. **肺有異常時，要不要自動加上這句？** 目前不會加。兩肺有瀰漫性病變時，這句可能不適用。
+3. **肺有異常時，要不要自動加上這句？** 目前不會加。兩肺有瀰漫性病變時，這句可能不適用。
    - `No additional nodules, masses, or significant parenchymal changes are noted in the remaining lung fields.`
-5. **標題與編號：** 目前用 `Findings:`、不加編號。您要改成 `FINDINGS:`，或加上 `1.`、`2.` 嗎？
+4. **標題與編號：** 目前用 `Findings:`、不加編號。您要改成 `FINDINGS:`，或加上 `1.`、`2.` 嗎？

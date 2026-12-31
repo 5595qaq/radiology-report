@@ -179,7 +179,7 @@ class Question:
     text: str
     lines: tuple[int, ...] = ()                # 畫面自己用行號顯示醫師寫的那幾行
     choices: tuple[tuple[str, str], ...] = ()
-    field: bool = False                        # True：答案是報告欄位（contrast、purpose、symptom），不影響異常句
+    field: bool = False                        # True：答案是報告欄位（contrast），不影響異常句
     required: bool = False
     value: str | None = None                   # 目前的答案；skip 表示略過
     error: str | None = None
