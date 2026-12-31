@@ -69,7 +69,7 @@ def test_example_2_unanswered_keeps_original_and_flags():
     assert "Bilateral bronchiectasis." in lungs and "Both Lungs:" in lungs
     assert section(result.text, "Mediastinum and Lymph Nodes") == \
         ["Subcentimeter lymph nodes in mediastinum likely reactive."]
-    assert any("是否已切除" in w for w in result.warnings) and any("同一個發現" in w for w in result.warnings)
+    assert any("已經開刀切除，還是目前仍有" in w for w in result.warnings) and any("同一個發現" in w for w in result.warnings)
     assert any("meduastinum → mediastinum" in w for w in result.warnings)
 
 
@@ -88,7 +88,7 @@ def test_skip_is_accepted_and_not_asked_again():
     interp = interpret(EXAMPLE_2, answers)
     assert all(q["value"] == "skip" for q in questions(interp, {}))
     assert draft(EXAMPLE_2, answers).errors == ()
-    assert any("是否已切除" in n for n in interp.notes)      # 略過仍然提醒
+    assert any("已經開刀切除，還是目前仍有" in n for n in interp.notes)      # 略過仍然提醒
 
 
 # ---------- 病灶只寫一側、手術寫了肺葉 ----------
