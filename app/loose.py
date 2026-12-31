@@ -822,7 +822,8 @@ def _pieces(n: int, key: str, segment: str, answers, questions, notes, only_surg
             if value == "resected":
                 parts.pop()
             elif value is None:
-                notes.append(f"第 {n} 行看不出病灶是否已切除，照原文印出，請確認")
+                notes.append(f"第 {n} 行同時寫了病灶和手術，看不出病灶是已經開刀切除，還是目前仍有。"
+                             "目前照原文印出，請回答上面的問題，或自行修改報告")
                 parts.pop()
                 # 還不知道病灶在不在：先不問哪一葉
                 raw = _place(n, f"{key}-{len(parts)}", last, answers, questions, notes, ask_lobe=False)
