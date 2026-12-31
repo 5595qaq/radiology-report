@@ -143,6 +143,69 @@ def test_lobe_question_without_surgery_is_unchanged():
     assert q.quick is None and q.text == "這個肺部發現只寫了右側，在哪一葉？（選填）"
 
 
+# ---------- 只寫 wedge、沒寫 resection ----------
+
+@pytest.mark.parametrize("surgery, offered", [
+    ("s/p RUL wedge", "RUL"), ("post Rt VATS RUL/RML wedge", "RUL,RML"), ("status post wedge of RUL", "RUL"),
+    ("s/p RUL wedge in 2023", "RUL"), ("s/p RUL wedge biopsy", None), ("s/p wedge", None),
+    ("s/p RUL wedge (2023)", "RUL"), ("s/p RUL wedge last year", None), ("s/p RUL wedge - benign", None)])
+def test_wedge_alone_is_surgery(surgery, offered):
+    line = f"Rt lung nodules {surgery}"
+    interp = interpret(line)
+    assert [q.id for q in interp.questions] == ["resected:1"]
+    assert interp.parsed.findings == ()                                # 手術部位不當成病灶的位置
+    q = lobe_question(line)
+    assert (q.quick[0] if q.quick else None) == offered
+
+
+def test_two_operations_with_wedge_alone():
+    line = "Rt lung nodules s/p RUL wedge and RML resection"
+    assert [q.id for q in interpret(line).questions] == ["resected:1"]
+    assert all("RUL" not in f.lobes for f in interpret(line).parsed.findings)
+    assert lobe_question(line).quick is None
+
+
+@pytest.mark.parametrize("line", [
+    "S/P vertebroplasty of wedge deformity of T12", "S/P vertebroplasty for T12 wedge", "S/P vertebroplasty for wedge of T12",
+    "Old T8 wedge compression fracture", "S/P vertebroplasty for T12 wedging",
+    "S/P vertebroplasty for T11-12 wedge", "S/P vertebroplasty for T12 vertebral wedge", "S/P vertebroplasty for T12 anterior wedge"])
+def test_vertebral_wedge_is_not_lung_surgery(line):
+    interp = interpret(line)
+    assert interp.questions == () and [p.section for p in interp.parsed.places] == ["chest_wall_bones"]
+
+
+@pytest.mark.parametrize("line", ["RUL wedge-shaped opacity", "RUL wedge shaped consolidation post pneumonia", "RUL wedge infarct",
+                                  "RUL mass post radiotherapy, wedge in shape"])
+def test_wedge_shape_is_a_finding(line):
+    interp = interpret(line)
+    assert interp.questions == () and [f.lobes for f in interp.parsed.findings] == [("RUL",)]
+
+
+@pytest.mark.parametrize("line", [
+    "RUL W", "Rt VATS RUL W", "S/P Rt VATS RUL W", "S/P RUL W and RLL nodule 8 mm", "S/P RUL W Left rib fracture", "S/P RUL W S/P CABG",
+    "RUL nodule 5mm, Rt VATS RUL W", "Bilateral bronchiectasis and Rt lung nodules s/p RUL W", "No cardiomegaly S/P RUL W"])
+def test_wedge_alone_is_handled_like_wedge_resection(line):
+    def outcome(word):
+        i = interpret(line.replace("W", word))
+        found = [(f.lobes, f.items) for f in i.parsed.findings], [(t, p and p.section) for t, p in zip(i.parsed.other, i.parsed.places)]
+        return str((found, [q.id for q in i.questions])).replace(" resection", "")
+    assert outcome("wedge") == outcome("wedge resection")
+
+
+@pytest.mark.parametrize("line", ["S/P liver wedge", "S/P left renal wedge in 2022"])
+def test_wedge_of_another_organ_is_not_lung_surgery(line):
+    assert [p.section for p in interpret(line).parsed.places] == ["upper_abdomen"]
+
+
+@pytest.mark.parametrize("joiner", [", ", " and ", "; "])
+def test_finding_after_wedge_alone_is_kept(joiner):
+    """手術後面的發現不能併進手術那一項：否則肋膜會照印正常句，結節會失去肺葉與大小。"""
+    effusion = interpret(f"S/P RUL wedge{joiner}left pleural effusion").parsed
+    assert sorted(p.section for p in effusion.places) == ["lungs", "pleura"]
+    nodule = interpret(f"S/P RUL wedge{joiner}RLL nodule 8 mm").parsed
+    assert [(f.lobes, f.sizes[0].value) for f in nodule.findings] == [(("RLL",), "8")]
+
+
 # ---------- 位置 ----------
 
 @pytest.mark.parametrize("line, title, expected", [
