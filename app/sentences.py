@@ -253,8 +253,9 @@ _FINDING_TERMS = [
     ("infiltration", r"\binfiltrat\w*"),
     ("cavity", r"\bcavit\w*"),
     ("effusion", r"\beffusions?\b"),
-    ("pneumothorax", r"\bpneumothora\w*"),
-    ("lymph node", r"\blymph\w*|\badenopath\w*|\bL\.?Ns?\b"),
+    ("pneumothorax", r"\bpneumothora\w*|\bPTX\b"),
+    ("embolism", r"\b(?:pulmonary\s+)?embol\w*|\bPE\b"),
+    ("lymph node", r"\blymph\w*|\badenopath\w*|\bL\.?Ns?\b|\bLAPs?\b"),
     ("emphysema", r"\bemphysem\w*"),
     ("fibrosis", r"\bfibro\w*"),
     ("calcification", r"\bcalcif\w*"),
@@ -425,10 +426,17 @@ _SEEN = (r"(?:seen|noted|found|identified|present|detected|evident|visible|obser
          r"|demonstrated|appreciated)")
 _CHANGE_TERMS = {"stable", "new", "increase", "decrease"}      # no change、not increased 說的是變化，不是沒有這個發現
 _CHANGE = re.compile(r"\bchang\w*|\bdifferen\w*|\bgrowth\b", re.IGNORECASE)
-_NOT_NEGATION = re.compile(rf"{_UNLIKELY}|\bcannot\s+be\s+(?:excluded|ruled\s+out)\b|\bnot\s+(?:be\s+)?excluded\b"
-                           r"|\bno\.?\s*[0-9]+\b|\bclear[- ]cell\b", re.IGNORECASE)
+# no change in the size of this GGO：否定的是變化，後面的 GGO 不算被否定
+_ABOUT_CHANGE = re.compile(r"\s*(?:(?:evidence\s+of|interval|any|the|definite|obvious|further|apparent|significant|[a-z]{1,20}ly)\s+){0,4}"
+                           r"(?:chang\w*|differen\w*|growth|increased?|decreased?|progress\w*|regress\w*)\b", re.IGNORECASE)
+# no other nodule 不是說沒有 nodule，分開比對
+_OTHER = re.compile(r"\b(?:other|additional|further|satellite|new|remaining)\b", re.IGNORECASE)
+_OTHER_PREFIX = "other "
+_NOT_NEGATION = re.compile(rf"{_UNLIKELY}|\bcannot\s+be\s+(?:excluded|ruled\s+out)\b|\bnot\s+(?:be(?:en)?\s+)?(?:excluded|ruled\s+out)\b"
+                           r"|\bno\.?\s*[0-9]+\b(?!\s*-?\s*(?:mm|cm|[x×*])\b|\s*[×*])|\bclear[- ]cell\b", re.IGNORECASE)
 # 否定的範圍到這些字為止（without calcification but with a cavity）
-_CLAUSE_END = re.compile(r"\b(?:but|however|except|although|while|whereas|with|and\s+(?:an?|there))\b", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"\b(?:but|however|except|although|while|whereas|and\s+(?:an?|there)"
+                         r"|(?<!associated )(?<!consistent )(?<!compatible )with)\b", re.IGNORECASE)
 _NO = r"(?:\b(?:no|not|without|absence\s+of|negative\s+for|free\s+of|nor|neither|nil)\b|(?<!\w)w/o\b|無|沒有|未見)"
 _ITEM = r"[^,;.]*"
 # 逗號後面只有接成「A, B, or C」時才算在同一個否定裡
@@ -441,14 +449,15 @@ _NON_PREFIX = re.compile(r"\bnon-?(?=[a-z]{4})([a-z]+)", re.IGNORECASE)         
 _NORMAL_WORD = re.compile(r"\b(?:normal|unremarkable|clear|patent|intact)\b", re.IGNORECASE)
 _PLAIN_WORDS = set("the a an is are was were be been of in on at to for and or any there evidence definite significant obvious "
                    "gross seen noted found identified present detected evident visible observed visualized other within "
-                   "limits size appear appears lobe right left upper lower middle this that these it its which show shows".split())
+                   "limits as by mm cm rul rml rll lul lll size appear appears lobe right left upper lower middle this that these it its which show shows".split())
 
 
 @dataclass(frozen=True)
 class Negation:
-    """一個「沒有／正常」：terms 為詞表認得的發現；認不得時用 words 比對。兩者皆空表示看不出否定的是什麼。"""
+    """一個「沒有／正常」：terms 為詞表認得的發現；認不得時用 words 比對。unreadable：中文，看不出否定的是什麼。"""
     terms: frozenset[str]
     words: frozenset[str] = frozenset()
+    unreadable: bool = False
 
 
 def _negations(text: str) -> tuple[list[Negation], str]:
@@ -458,14 +467,18 @@ def _negations(text: str) -> tuple[list[Negation], str]:
     out: list[Negation] = []
 
     def words(span: str) -> frozenset[str]:
-        return frozenset(w[:6] for w in re.findall(r"[a-z]{3,}", span.lower()) if w not in _PLAIN_WORDS)
+        return frozenset(w[:6] for w in re.findall(r"[a-z]{2,}", span.lower()) if w not in _PLAIN_WORDS)
 
     def take(span: str) -> str:
         found = extract(span).finding
-        if terms := found - _CHANGE_TERMS:
-            out.append(Negation(frozenset(terms)))
+        if _ABOUT_CHANGE.match(span):
+            pass
+        elif terms := found - _CHANGE_TERMS:
+            prefix = _OTHER_PREFIX if _OTHER.search(span) else ""
+            out.append(Negation(frozenset(prefix + t for t in terms)))
         elif not found and not _CHANGE.search(span):
-            out.append(Negation(frozenset(), words(span)))
+            named = words(span)
+            out.append(Negation(frozenset(), named, not named and bool(re.search(r"[\u4e00-\u9fff]", span))))
         return " ; "
 
     def prefixed(m: re.Match) -> str:                               # nonspecific、non-contrast 不是否定某個發現
@@ -488,30 +501,39 @@ def _negations(text: str) -> tuple[list[Negation], str]:
     return out, _CLAUSE.sub(normal, text)
 
 
-def _backed(negation: Negation, others: list[Negation]) -> bool:
-    """這個否定在 others 裡也有。others 有看不出內容的否定（例如中文）時不判斷，當作有。"""
-    if any(not o.terms and not o.words for o in others):
+def _backed(negation: Negation, others: list[Negation], affirmed: set[str] = frozenset()) -> bool:
+    """這個否定在 others 裡也有。others 有看不出內容的否定（中文）時不判斷，當作有；
+    但關鍵字明寫有的發現（affirmed）不可因此當成沒有。"""
+    if any(o.unreadable for o in others) and not negation.terms & affirmed:
         return True
+    if negation.unreadable:
+        return bool(others)
     if negation.terms:
-        return negation.terms <= frozenset().union(*(o.terms for o in others))
+        known_terms = frozenset().union(*(o.terms for o in others))
+        return all(t in known_terms or t.removeprefix(_OTHER_PREFIX) in known_terms for t in negation.terms)
     known = frozenset().union(*(o.words for o in others))
     return bool(negation.words & known) if negation.words else bool(others)
 
 
 def negation_added(text: str, keywords: list[str]) -> bool:
     allowed = [n for k in keywords for n in _negations(k)[0]]
-    return any(not _backed(n, allowed) for n in _negations(text)[0])
+    affirmed = _affirmed(keywords)
+    return any(not _backed(n, allowed, affirmed) for n in _negations(text)[0])
 
 
-def negation_dropped(text: str, keywords: list[str], must_write: bool) -> bool:
-    """關鍵字說沒有的發現被寫成有；must_write 時，沒有寫出來也算。"""
+def _affirmed(keywords: list[str]) -> set[str]:
+    """關鍵字寫「有」的發現。"""
+    return set().union(*(extract(_negations(k)[1], keyword=True).finding for k in keywords))
+
+
+def negation_dropped(text: str, keywords: list[str], must_write: bool, unit: list[str] | None = None) -> bool:
+    """關鍵字說沒有的發現被寫成有；must_write 時，沒有寫出來也算。unit：同一段的所有關鍵字，其中寫「有」的不算寫反。"""
     parts = [_negations(k) for k in keywords]
     wanted = [n for found, _ in parts for n in found]
     written, rest = _negations(text)
     if must_write and any(not _backed(n, written) for n in wanted):
         return True
-    affirmed = set().union(*(extract(left, keyword=True).finding for _, left in parts))
-    denied = set().union(*(n.terms for n in wanted)) - affirmed
+    denied = set().union(*(n.terms for n in wanted)) - _affirmed(unit or keywords)
     return bool(denied & extract(rest).finding)
 
 
@@ -594,7 +616,7 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
                         out[n] = Sentence(out[n].text, out[n].issues + (HEDGE_DROPPED,))
             # 沒有的發現要在這一段寫出來；標在最後一句引用該項目的句子
             for item in by_id[uid].items:
-                if negation_dropped(" ".join(s.text for s in out), [item.text], must_write=True):
+                if negation_dropped(" ".join(s.text for s in out), [item.text], must_write=True, unit=keywords[uid]):
                     n = cites.get(item.id, [len(out) - 1])[-1]
                     if NEGATION_DROPPED not in out[n].issues:
                         out[n] = Sentence(out[n].text, out[n].issues + (NEGATION_DROPPED,))

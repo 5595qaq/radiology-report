@@ -93,8 +93,11 @@ _NEGATIVE = re.compile(rf"\s*(?:there\s+(?:is|are)\s+)?(?:no(?!\s*\.?\s*[0-9]+(?
 # 寫在後面的否定：Pleural effusion (-)、LAP: no、… not seen
 _TRAILING_NO = re.compile(r"\s*(.*?\S)\s*(\(\s*-\s*\)|:\s*(?:no|none|nil|negative|absent|\(?-\)?)|\b(?:(?:is|are|was|were)\s+)?(?:not\s+(?:seen|noted|found|identified|present|detected|evident|visible)|absent))[\s.]*", _I)
 # 整行都是正常的描述才算（Heart size is not normal、upper limit of normal、Clear cell carcinoma 都不算）
-_NORMAL = re.compile(r"\b(?:normal|unremarkable|clear|patent)\b", _I)
-_NORMAL_REST = re.compile(r"\b(?:normal|unremarkable|clear|patent|heart|cardiac|size|shape|contour|calib(?:er|re)|tracheas?|main|bronch(?:i|us)|airways?|lungs?"
+_NORMAL = re.compile(r"\b(?:normal|unremarkable|clear|patent|intact)\b", _I)
+_NOT_ENLARGED = re.compile(r"\s*(?:the\s+)?(?:heart|(?:(?:mediastinal|hilar|axillary|supraclavicular)\s+(?:(?:and|or)\s+)?)*(?:lymph\s+nodes?|L\.?Ns?))"
+                           r"\s+(?:(?:is|are)\s+)?not\s+(?:significantly\s+)?enlarged[\s.]*", _I)
+_NORMAL_REST = re.compile(r"\b(?:normal|unremarkable|clear|patent|intact|range|major|thorax|thoracic|cage|bony|ribs?|sternum|vertebra[el]?|bod(?:y|ies)|thyroid"
+                          r"|lymph|nodes?|mediastinal|hil(?:ar|a|um)|pericardium|heart|cardiac|size|shape|contour|calib(?:er|re)|tracheas?|main|bronch(?:i|us)|airways?|lungs?"
                           r"|fields?|mediastinum|pleurae?|liver|spleen|kidneys?|adrenals?|glands?|gallbladder|pancreas|aorta|great|vessels?|bones?|osseous"
                           r"|structures?|chest\s+wall|spine|upper\s+abdom\w*|organs?|visualized|within|limits|both|bilateral(?:ly)?|grossly|otherwise|appears?"
                           r"|is|are|the|of|and|in)\b|[\s.,:]", _I)
@@ -420,10 +423,13 @@ def _negative(text: str) -> Negative | None:
             word = head if re.match(r"[A-Z][A-Z]", head) else head[:1].lower() + head[1:]
             # (-) 與 : no 印成 No …；not seen 是完整的英文，照原文
             return replace(inner, text=tidy(text) if re.search("not|absent", m.group(2), _I) else tidy(f"No {word}"))
+    if _NOT_ENLARGED.fullmatch(text):
+        return Negative(tuple(_sections(text)[:1]), tidy(text))
     if _NORMAL.search(text) and not _NORMAL_REST.sub("", text):
         sections = _sections(text) or ([LUNGS] if re.search(r"\blungs?\b", text, _I) else [AIRWAYS] if re.search(r"\bairways?\b|\bbronch", text, _I)
-                                       else [ABDOMEN] if re.search(r"\babdom\w*|\bpancreas\b", text, _I) else [PLEURA] if re.search(r"\bpleura", text, _I) else [])
-        if sections:
+                                       else [ABDOMEN] if re.search(r"\babdom\w*|\bpancreas\b", text, _I) else [PLEURA] if re.search(r"\bpleura", text, _I)
+                                       else [HEART] if re.search(r"\bvessels?\b", text, _I) else [BONES] if re.search(r"\bthorax\b|\bthoracic\b", text, _I) else [])
+        if sections or _NECK.search(text):
             return Negative(tuple(sections[:1]), tidy(text))
     return None
 

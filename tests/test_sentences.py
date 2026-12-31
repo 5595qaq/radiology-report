@@ -750,6 +750,12 @@ def _negation_flags(keywords: str, sentence: str, impression: str = "Lesion as d
     ("nodule 8mm; no calcification", "No nodule and no calcification, 8 mm."),
     ("nodule 8mm; no spiculation", "An 8 mm nodule without spiculation. The heart is normal."),
     ("nodule 8mm; no calcification; cavity", "An 8 mm nodule without calcification or cavity."),
+    ("nodule 8mm", "No 8 mm nodule is seen in the RUL."),
+    ("nodule 8mm", "No 8.5 x 6 mm nodule is seen."),
+    ("nodule 8mm; no PE", "No nodule is seen."),
+    ("nodule 8mm; no PE", "An 8 mm nodule with normal heart. No embolism."),
+    ("nodule 8mm; no other nodule", "No nodule is seen."),
+    ("nodule 8mm; 無鈣化", "No nodule is seen."),
     ("nodule 8mm; no calcification; cavity; fibrosis", "An 8 mm nodule without calcification, cavity, or fibrosis."),
 ])
 def test_added_negation_is_flagged(keywords, sentence):
@@ -783,6 +789,17 @@ def test_dropped_negation_is_flagged(keywords, sentence):
     ("nodule 8mm; unlikely malignancy", "An 8 mm nodule, not likely malignancy."),
     ("clear cell carcinoma meta; nodule 8mm", "An 8 mm nodule, clear cell carcinoma metastasis."),
     ("nodule 5.5mm", "A 5.5 mm nodule."),
+    ("nodule 8mm; no PE", "An 8 mm nodule without pulmonary embolism."),
+    ("GGO 4mm; stable", "There has been no change in the size or appearance of this GGO."),
+    ("nodule 8mm; stable", "No significant change in the nodule."),
+    ("nodule 8mm; no other nodule", "An 8 mm nodule. No other nodule is seen."),
+    ("nodule 8mm; no satellite nodules", "An 8 mm nodule. No satellite nodules are seen."),
+    ("calcified nodule 8mm; no calcified LN", "A calcified 8 mm nodule without calcified lymph nodes."),
+    ("nodule 8mm; no LAP", "An 8 mm nodule. No lymphadenopathy."),
+    ("nodule 8mm; no PTX", "An 8 mm nodule. No pneumothorax."),
+    ("nodule 8mm; no pleural effusion", "An 8 mm nodule not associated with pleural effusion."),
+    ("nodule 8mm; R/O malignancy", "An 8 mm nodule. Malignancy is not ruled out."),
+    ("nodule 8mm; 無鈣化", "An 8 mm nodule without calcification."),
 ])
 def test_faithful_negation_is_not_flagged(keywords, sentence):
     assert _negation_flags(keywords, sentence)[:2] == (False, False)

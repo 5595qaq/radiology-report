@@ -171,3 +171,20 @@ def test_sentence_after_an_abbreviation_is_separate(line):
 
 def test_period_in_a_short_form_does_not_end_the_sentence():
     assert len(positives("Nodule approx. 5 mm in RUL")) == 1 and len(positives("Rt. lung nodule")) == 1
+
+
+@pytest.mark.parametrize("line, title", [
+    ("Great vessels unremarkable", "Heart and Great Vessels"), ("Heart size within normal range", "Heart and Great Vessels"),
+    ("Heart is not enlarged", "Heart and Great Vessels"), ("Bones are intact", "Chest Wall and Bones"),
+    ("Bony thorax intact", "Chest Wall and Bones"), ("Major airways are patent", "Airways"),
+    ("Lymph nodes not enlarged", "Mediastinum and Lymph Nodes"), ("Thyroid unremarkable", "Others")])
+def test_common_normal_lines_are_not_findings(line, title):
+    """醫師現在要自己寫正常的部位：這些寫法不可當成異常（送 LLM、列進 Impression）。"""
+    assert positives(line) == []
+    text = report(line)
+    assert section(text, title) == [f"{line}."] and text.endswith("Impression:")
+
+
+@pytest.mark.parametrize("line", ["Bones not intact", "Lymph nodes enlarged", "Thyroid nodule", "Sternal wires intact"])
+def test_similar_lines_stay_findings(line):
+    assert len(positives(line)) == 1
