@@ -30,7 +30,7 @@ def test_complete_input_fills_whole_form():
 
 
 def test_nothing_written_about_nodes_or_metastasis_is_left_blank():
-    """報告會自動印「沒有淋巴結腫大」的正常句，但醫師沒寫，不可因此勾 N0、M0。"""
+    """醫師沒寫淋巴結與轉移，不可因此勾 N0、M0。"""
     f = form(MASS)
     assert f["n"] == [] and f["m"] == []
     assert {"n", "m"} <= notes(MASS)

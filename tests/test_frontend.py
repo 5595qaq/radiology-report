@@ -227,7 +227,7 @@ def test_report_warnings_quote_the_line_instead_of_its_number():
 
 
 def test_report_forgets_answers_for_next_report():
-    """換下一份時清掉答案與顯影劑、檢查目的，重新提問，避免用到上一位病人的。"""
+    """換下一份時清掉答案與顯影劑，重新提問，避免用到上一位病人的。"""
     code = report_js()
     forget = code[code.index("function forgetAnswers("):code.index("function isNextReport(")]
     assert "delete answers[id]" in forget and "f.asked" in forget

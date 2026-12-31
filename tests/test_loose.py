@@ -52,8 +52,10 @@ def test_example_1():
     assert "30yrs" not in text and "80 words" not in text and "radiologist" not in text
     assert section(text, "Lungs")[0] == "Left Upper Lobe:"
     assert section(text, "Chest Wall and Bones") == ["Status post vertebroplasty of wedge deformity of T12, T11."]
-    assert text.count("mediastinal mass") == 1 and "ardiomegaly" not in text      # 已有正常句，不重複印
-    assert "Normal heart size." in text and "Others:" not in text
+    assert section(text, "Mediastinum and Lymph Nodes") == ["No mediastinal mass."]     # 醫師寫的照印
+    assert section(text, "Heart and Great Vessels") == ["No Cardiomegaly."]
+    for title in ("Airways", "Pleura", "Upper Abdomen", "Others"):                     # 沒提到的不印
+        assert f"{title}:" not in text
 
 
 def test_example_2_unanswered_keeps_original_and_flags():
@@ -66,7 +68,7 @@ def test_example_2_unanswered_keeps_original_and_flags():
     assert lungs[0] == "Right stitch noted." or lungs[0].startswith("Right stitch")
     assert "Bilateral bronchiectasis." in lungs and "Both Lungs:" in lungs
     assert section(result.text, "Mediastinum and Lymph Nodes") == \
-        ["Subcentimeter lymph nodes in mediastinum likely reactive."]             # 有異常就不印該段正常句
+        ["Subcentimeter lymph nodes in mediastinum likely reactive."]
     assert any("是否已切除" in w for w in result.warnings) and any("同一個發現" in w for w in result.warnings)
     assert any("meduastinum → mediastinum" in w for w in result.warnings)
 
@@ -221,7 +223,7 @@ def test_finding_after_wedge_alone_is_kept(joiner):
 def test_placement(line, title, expected):
     text = draft("non-contrast\n" + line).text
     assert section(text, title)[0] == expected
-    assert [i for i in check_report(text) if "正常句" in i.message] == []      # 該段正常句已不印
+    assert [i for i in check_report(text) if "正常句" in i.message] == []
 
 
 def test_unknown_line_goes_to_others_with_reminder():
@@ -271,9 +273,9 @@ def test_mixed_line_reminder_says_what_and_how():
 
 # ---------- 否定句 ----------
 
-def test_negative_without_normal_sentence_is_added():
+def test_negative_alone_is_printed():
     text = draft("non-contrast\nNo pneumothorax").text
-    assert section(text, "Pleura") == ["No pleural effusion, thickening or nodularity.", "No pneumothorax."]
+    assert section(text, "Pleura") == ["No pneumothorax."]
 
 
 def test_negative_is_printed_when_section_is_abnormal():
@@ -288,12 +290,12 @@ def test_negative_does_not_swallow_a_finding(line):
     assert [f.lobes for f in parsed.findings] == [("RUL",)]
 
 
-def test_only_negatives_counts_as_no_abnormality():
-    interp = interpret("non-contrast\nNo cardiomegaly\nLungs are clear")
-    assert ids(interp) == ["purpose"]
-    assert ids(interp, {"purpose": "symptom"}) == ["purpose", "symptom"]
-    text = draft("non-contrast\nNo cardiomegaly", fields={"purpose": "general"}).text
-    assert text.endswith("Impression:\r\nNo acute abnormality in the chest.")
+def test_only_negatives_leaves_impression_blank():
+    text = "non-contrast\nCMP: 2023/12/18\nNo cardiomegaly\nLungs are clear"
+    assert ids(interpret(text)) == []                       # 不問檢查目的
+    result = draft(text)
+    assert result.text.endswith("\r\n\r\nImpression:")
+    assert any("Impression 請自行填寫" in w for w in result.warnings)
 
 
 # ---------- 顯影劑 ----------
@@ -422,7 +424,7 @@ def test_drafts_api_returns_questions():
     assert [q["id"] for q in data["questions"]] == ["resected:2.2", "join:4"]
     assert data["result"]["paragraphs"][0]["section"] == "lungs"
     data = client.post("/api/drafts/questions", json={"text": "", "fields": {"contrast": "with"}}).json()
-    assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with"), ("purpose", None)]
+    assert [(q["id"], q["value"]) for q in data["questions"]] == [("contrast", "with")]
 
 
 def test_very_long_input_is_fast_and_kept():

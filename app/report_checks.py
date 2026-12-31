@@ -235,7 +235,7 @@ def _check_same_lesion(report: _Report) -> list[Issue]:
     return issues
 
 
-# 正常句與異常描述矛盾：異常常寫在 other: 的 Others 段，格式的正常句照樣印出（醫師輸入模擬測試）
+# 正常句與異常描述矛盾：異常常寫在 other: 的 Others 段，格式 A–D 的正常句照樣印出；統一格式則是醫師自己寫的正常描述
 # (標籤, 異常的寫法, 正常句裡被否定的詞, 正常句的其他寫法)
 _I = re.IGNORECASE
 _LN = r"(?:lymph\s*nodes?|L\.?\s?Ns?\b)"
@@ -245,29 +245,42 @@ _MASS = r"(?:mass(?:es)?|tumou?rs?|lesions?|cysts?|nodules?|neoplasms?|lipomas?|
 # 縱隔與腫塊之間可以夾的字（大小、形容詞、動詞）；換到其他部位或只是移位時不算
 _GAP = (r"(?:(?!(?:shift\w*|displac\w*|deviat\w*|abut\w*|adjacent|near|lymph|lungs?|lobes?|pleura\w*|RUL|RML|RLL|LUL|LLL)\b)"
         r"[\w./,-]+\s+)")
+_IN_LUNG = r"\b(?:lungs?|pulmonary|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b"
+_ELSEWHERE = r"\b(?:suspicious|other|additional|further|satellite|new|left|right|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b"
 _ORGANS = [
     ("淋巴結",
-     re.compile(rf"\blymphadenopath\w*|\b(?:enlarg\w*|prominent|bulky|necrotic)\s+(?:[\w-]+\s+){{0,3}}{_LN}"
+     re.compile(rf"\blymphadenopath\w*|\badenopath\w*|\bLAPs?\b|\b(?:enlarg\w*|prominent|bulky|necrotic)\s+(?:[\w-]+\s+){{0,3}}{_LN}"
                 rf"|\b{_LN}\s+(?:[\w-]+\s+){{0,2}}(?:enlarge\w*|prominent|bulky|necrotic|metasta\w*)"
                 rf"|\b{_LN}[\s,]*(?:size\s*|measuring\s*)?{_SIZE_WORD}", _I),
-     re.compile(rf"\blymphadenopath\w*|\b{_LN}", _I), None),
-    ("肋膜積水", re.compile(r"\bpleural\s+effusions?", _I), re.compile(r"\bpleural\s+effusions?", _I), None),
-    ("氣胸", re.compile(r"\bpneumothora\w*", _I), re.compile(r"\bpneumothora\w*", _I), None),
-    ("心包膜積液", re.compile(r"\bpericardial\s+effusions?", _I), re.compile(r"\bpericardial\s+effusions?", _I),
+     re.compile(rf"\blymphadenopath\w*|\badenopath\w*|\bLAPs?\b|\b{_LN}", _I),
+     re.compile(rf"\b{_LN}\s+(?:(?:is|are)\s+)?not\s+(?:significantly\s+)?enlarged\b", _I)),
+    ("肋膜積水", re.compile(r"\bpleural\s+effusions?", _I),
+     re.compile(r"(?<!pericardial )\beffusions?|\bpleural\s+(?:or|and)\s+pericardial\s+effusions?", _I), None),
+    ("氣胸", re.compile(r"\bpneumothora\w*|\bPTX\b", _I), re.compile(r"\bpneumothora\w*|\bPTX\b", _I), None),
+    ("心包膜積液", re.compile(r"\bpericardial\s+effusions?", _I),
+     re.compile(r"\bpericardial\s+(?:(?:or|and)\s+pleural\s+)?effusions?", _I),
      None),
     ("心臟變大", re.compile(r"\bcardiomegaly\b|\benlarged\s+heart\b|\bheart\s+is\s+enlarged\b", _I),
-     re.compile(r"\bcardiomegaly\b", _I),
-     re.compile(r"\bheart(?:\s+size)?\s+is\s+(?:normal|within\s+normal)|\bnormal\s+heart\s+size\b", _I)),
+     re.compile(r"\bcardiomegaly\b|\benlarged\s+heart\b|\b(?:heart|cardiac)\s+enlargement\b", _I),
+     re.compile(r"\b(?:heart(?:\s+size)?|cardiac\s+size)\s+(?:(?:is|appears)\s+)?(?:normal|unremarkable|within\s+normal|not\s+enlarged)"
+                r"|\bnormal\s+(?:heart|cardiac)\s+size\b", _I)),
     ("骨頭",
      re.compile(r"\bosteoblastic\b|\bosteolytic\b|\blytic\s+lesions?|\bsclerotic\s+(?:lesions?|changes?)"
                 r"|\bfractures?\b|\b(?:bone|bony|osseous)\s+(?:meta\w*|lesions?)|\brib\s+(?:destruction|erosion)\w*"
                 rf"|\b{_BONE}\s+(?:body\s+|bodies\s+)?(?:meta\w*|lesions?)"
                 rf"|\b(?:meta|metasta\w*|lesions?)\s+(?:in|of|at|to|involving)\s+(?:(?!near\b|abutting\b|adjacent\b)[\w-]+\s+){{0,4}}?{_BONE}\b", _I),
-     re.compile(r"\b(?:osseous|bones?|bony)\b|\bfractures?\b", _I), None),
+     re.compile(r"\b(?:osseous|bones?|bony)\b|\bfractures?\b", _I),
+     re.compile(r"\b(?:bones?|bony\s+(?:thorax|structures?)|osseous\s+structures?)\s+(?:(?:is|are)\s+)?(?:intact|normal|unremarkable)\b", _I)),
     # 以下配合統一格式（config/formats/U.yaml）的正常句
     ("肺部", re.compile(r"^(?=.*\b(?:lungs?|pulmonary|lobes?|RUL|RML|RLL|LUL|LLL|lingul\w*)\b).*\b(?:nodul\w*|mass(?:es)?|consolidation\w*|opacit\w*"
                       r"|infiltrat\w*|ggos?|emphysema\w*|fibrosis|cavit\w*|metasta\w*)\b", _I),
-     re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I), None),
+     re.compile(r"\bsuspicious\s+pulmonary\s+nodule", _I),
+     re.compile(r"^\s*(?:the\s+)?(?:both\s+)?lungs?(?:\s+fields?)?\s+(?:(?:is|are)\s+)?clear\b", _I)),
+    # 醫師自己寫的 No lung nodule、No consolidation；寫了 other 或指定位置的不算和別處矛盾
+    ("肺結節或腫塊", re.compile(rf"^(?=.*{_IN_LUNG}).*\b(?:nodul\w*|mass(?:es)?)\b", _I),
+     re.compile(rf"^(?!.*{_ELSEWHERE})(?:.*\b(?:pulmonary|lung)\s+(?:nodul\w*|mass(?:es)?)|no\s+(?:nodules?|mass(?:es)?)(?:\s+(?:or|and)\s+\w+)?\s*\.?\s*$)", _I), None),
+    ("肺實變", re.compile(rf"^(?=.*{_IN_LUNG}).*\bconsolidat\w*", _I),
+     re.compile(rf"^(?!.*{_ELSEWHERE}).*\bconsolidat\w*", _I), None),
     ("肋膜增厚或結節", re.compile(r"\bpleural(?:[\s-]+based)?\s+(?:thickening|nodul\w*|plaques?|mass(?:es)?|lesions?)|\bthickened\s+pleura"
                                r"|\bpleura\s+is\s+thickened|\b(?:thickening|nodul\w*|plaques?|mass(?:es)?)\s+(?:of|in|on|along)\s+"
                                r"(?:(?:the|right|left|both|bilateral|parietal|visceral)\s+)*pleura\b", _I),
@@ -275,7 +288,7 @@ _ORGANS = [
     ("氣道", re.compile(r"\bendobronchial\b|\bendotracheal\s+(?:lesion|mass|nodule)\w*"
                       r"|\b(?:trachea\w*|bronch(?:us|i|ial))\s+(?:[\w-]+\s+){0,2}(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)"
                       r"|\b(?:stenosis|narrow\w*|obstruct\w*|occlu\w*)\s+(?:[\w-]+\s+){0,5}?(?:trachea|bronch(?:us|i))\b", _I),
-     re.compile(r"(?!)"), re.compile(r"\btrachea\b.*\bpatent\b", _I)),
+     re.compile(r"(?!)"), re.compile(r"\b(?:trachea|airways?)\b.*\bpatent\b", _I)),
     ("血管", re.compile(r"\batheroscl\w*|\baneurysm\w*|\bdissection\b|\bembol\w*|\bthromb\w*|\bfilling\s+defects?\b"
                       r"|\b(?:coronary|aort\w*|vascular)\b.*\b(?:calcifi\w*|plaques?|plaues|dilat\w*|ectasia|stenosis)", _I),
      re.compile(r"(?!)"), re.compile(r"^\s*unremarkable\.?\s*$", _I)),   # 單獨一行：格式 D 的 Vessels
@@ -291,6 +304,10 @@ _ORGANS = [
     ("肝臟或腎上腺", re.compile(r"^(?=.*\b(?:liver|hepatic|adrenals?)\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?"
                             r"|metasta\w*|adenomas?|hemangiomas?)\b|\bhepatoma\b", _I),
      re.compile(r"\bfocal\s+lesion\b.*\b(?:liver|adrenal)", _I), None),
+    *((label, re.compile(rf"^(?=.*\b{organ}\b).*\b(?:nodul\w*|mass(?:es)?|lesions?|cysts?|tumou?rs?|metasta\w*|adenomas?|hemangiomas?)\b", _I),
+       re.compile(rf"\b{organ}\s+(?:nodul\w*|mass(?:es)?|lesions?|metasta\w*)", _I),
+       re.compile(rf"\b{organ}(?:\s+glands?)?\s+(?:(?:is|are)\s+)?(?:normal|unremarkable)\b", _I))
+      for label, organ in (("肝臟", "(?:liver|hepatic)"), ("腎上腺", "adrenals?"))),
     ("胸壁", re.compile(r"\bchest\s+wall\s+(?:invasion|mass\w*|lesion\w*|tumou?r\w*)|\brib\s+(?:destruction|erosion|fracture)\w*", _I),
      re.compile(r"\bchest\s+wall\s+(?:invasion|mass)|\brib\s+destruction", _I), None),
     # 只算「和之前比較」的寫法；increased markings、decreased volume 這類描述不算

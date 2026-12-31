@@ -463,3 +463,20 @@ def test_impression_line_in_clinical_information_is_not_the_impression():
     # 沒有 Findings 標題，或 Impression 寫在 Findings 前面時，照舊取第一個
     assert _split("RUL nodule\r\nIMP: x").impression == [1]
     assert _split("Impression: x\r\nFindings:\r\ny").impression[0] == 0
+
+
+@pytest.mark.parametrize("normal, abnormal, flagged", [      # 統一格式：醫師自己寫的正常描述
+    ("No LAP.", "Enlarged left hilar lymph node 15 mm.", True), ("No lymphadenopathy.", "Mediastinal LAP.", True),
+    ("Lymph nodes not enlarged.", "Enlarged subcarinal lymph node.", True), ("No PTX.", "Small left pneumothorax.", True),
+    ("Heart size normal.", "Cardiomegaly.", True), ("Heart size within normal range.", "Cardiomegaly.", True),
+    ("No effusion.", "Small left pleural effusion.", True), ("Bones are intact.", "Left rib fracture.", True),
+    ("No lung nodule.", "A 5 mm nodule in the RUL.", True), ("No nodule or mass.", "A 5 mm nodule in the RUL.", True),
+    ("No consolidation.", "Consolidation in the LLL.", True), ("Lungs are clear.", "A 5 mm nodule in the RUL.", True),
+    ("No liver lesion.", "Hepatic cyst 12 mm.", True), ("Airways are patent.", "Narrowing of the left main bronchus.", True),
+    ("No other lung nodule.", "A 5 mm nodule in the RUL.", False), ("No lung nodule in the LLL.", "A 5 mm nodule in the RUL.", False),
+    ("No consolidation.", "A 5 mm nodule in the RUL.", False), ("No lung nodule.", "Emphysema in both lungs.", False),
+    ("Lungs otherwise clear.", "A 5 mm nodule in the RUL.", False), ("No liver lesion.", "Left adrenal nodule 15 mm.", False),
+    ("No pericardial effusion.", "Small left pleural effusion.", False)])
+def test_doctors_own_normal_wording(normal, abnormal, flagged):
+    text = _report(f"Section:\r\n{normal}\r\n\r\nOthers:\r\n{abnormal}")
+    assert any("正常句" in i.message for i in check_report(text)) == flagged

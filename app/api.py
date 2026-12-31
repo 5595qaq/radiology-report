@@ -88,7 +88,7 @@ class ParseRequest(BaseModel):
 
 
 class DraftRequest(ParseRequest):
-    """answers：補充問題的答案；fields：已選的顯影劑、檢查目的等（只用來決定還要問什麼）。"""
+    """answers：補充問題的答案；fields：已選的顯影劑等（只用來決定還要問什麼）。"""
     text: Text   # 比貼上報告的上限短：在 event loop 上解析，不可太久
     answers: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
@@ -346,7 +346,7 @@ async def create_draft(request: DraftRequest, drafts: DraftQueue | None = Depend
 
 @router.post("/drafts/questions")
 def draft_questions(request: DraftRequest) -> dict:
-    """只重新列出問題（選了顯影劑、檢查目的時用；不影響異常句，不必重新產生草稿）。"""
+    """只重新列出問題（選了顯影劑時用；不影響異常句，不必重新產生草稿）。"""
     interp = interpret(request.text, request.answers)
     return {"errors": list(interp.parsed.errors), "questions": questions(interp, request.fields)}
 

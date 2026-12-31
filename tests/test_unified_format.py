@@ -36,7 +36,8 @@ def test_no_format_line_uses_unified_format():
     assert parse_keywords("格式: C\nRUL: nodule 5mm\n").format == "C"     # 舊格式仍可直接寫
 
 
-def test_all_normal_layout():
+def test_nothing_entered_prints_no_findings():
+    """沒提到的部位不寫：不替醫師印正常句，也不印空標題（docs/decisions.md 2026/12/31）。"""
     result = draft("", fields={"clinical_info": "cough"})
     assert result.errors == ()
     assert result.text == "\r\n".join([
@@ -44,18 +45,25 @@ def test_all_normal_layout():
         "Technique:", "Axial imaging of the chest was obtained without contrast.",
         "Evaluation of the hila, vessels and upper abdominal organs is limited without IV contrast.", "",
         "Findings:", "",
-        "Heart and Great Vessels:", "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm.", "",
-        "Lungs:", "No suspicious pulmonary nodule or mass. No consolidation.", "",
-        "Airways:", "The trachea and main bronchi are patent.", "",
-        "Pleura:", "No pleural effusion, thickening or nodularity.", "",
-        "Mediastinum and Lymph Nodes:",
-        "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes.", "",
-        "Chest Wall and Bones:",
-        "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones.", "",
-        "Upper Abdomen:", "No focal lesion in the visualized liver or adrenal glands.", "",
         "Impression:"])
     assert "Impression 尚未輸入" in result.warnings
-    assert any("沒有輸入任何異常" in w for w in result.warnings)
+    assert any("Findings 沒有內容" in w for w in result.warnings)
+
+
+def test_only_mentioned_sections_are_printed():
+    """有異常、有醫師自己寫的正常描述：只印這些，其他部位都不出現。"""
+    result = draft("RUL: nodule 5mm\nNo cardiomegaly\nNo pleural effusion\nTrachea patent\n")
+    findings = result.text.split("Findings:\r\n\r\n")[1].split("\r\n\r\nImpression:")[0]
+    assert findings == "\r\n".join([
+        "Heart and Great Vessels:", "No cardiomegaly.", "",
+        "Lungs:", "Right Upper Lobe:", "nodule 5mm", "",
+        "Airways:", "Trachea patent.", "",
+        "Pleura:", "No pleural effusion."])
+    assert not any("正常句" in w for w in result.warnings)
+
+
+def test_unified_format_has_no_automatic_normal_sentence():
+    assert [s.key for s in FORMATS["U"].sections if s.normal or not s.optional] == []
 
 
 def test_abnormal_layout_lobes_under_lungs():
@@ -66,19 +74,18 @@ def test_abnormal_layout_lobes_under_lungs():
     assert "Comparison:\r\nCT chest dated 2023/12/18\r\n\r\nFindings:" in text
     assert "\r\nLungs:\r\nLeft Upper Lobe:\r\nA ground-glass opacity (GGO) measuring 4 mm" in text
     assert "\r\nRight Upper Lobe:\r\nThere is focal interlobular thickening" in text
-    assert "No suspicious pulmonary nodule" not in text          # 肺有異常就不印肺的正常句
-    assert text.index("Upper Abdomen:") < text.index("Others:\r\n") < text.index("Impression:\r\n1. ")
+    assert "No " not in text.split("Findings:")[1].split("Impression:")[0]     # 沒寫的不印
+    assert text.index("Lungs:") < text.index("Others:\r\n") < text.index("Impression:\r\n1. ")
     assert text.endswith("Recommendation:\r\nContinue clinical follow-up. "
                          "Another imaging study may be warranted in 3 months.")
     assert "\n" not in text.replace("\r\n", "")
     assert not any("沒有輸入任何異常" in w for w in result.warnings)
-    assert any("Lungs 有異常" in w and "沒有印這一段的正常句" in w for w in result.warnings)
     assert not any("格式 U" in w for w in result.warnings)
 
 
-def test_other_goes_to_others_and_keeps_upper_abdomen():
+def test_other_goes_to_others():
     text = draft("other: internal fixation plate, L clavicle\n").text
-    assert "Upper Abdomen:\r\nNo focal lesion in the visualized liver or adrenal glands.\r\n\r\nOthers:\r\n" in text
+    assert "Findings:\r\n\r\nOthers:\r\n" in text and "Upper Abdomen:" not in text
 
 
 def test_sections_without_input_are_omitted():
@@ -109,7 +116,7 @@ def test_phrases_are_doctors_original():
 
 
 def test_fields_example_and_options():
-    assert input_fields("U") == ["contrast", "purpose", "symptom", "clinical_info"]
+    assert input_fields("U") == ["contrast", "clinical_info"]
     assert draft(FORMAT_EXAMPLES["U"]).errors == ()
     formats = {f["id"]: f for f in client.get("/api/report/options").json()["formats"]}
     contrast = formats["U"]["fields"][0]
@@ -126,6 +133,14 @@ def test_own_sentences_do_not_trigger_checks(keywords):
 MEDIASTINUM = "No mediastinal mass. No enlarged supraclavicular, mediastinal, hilar or axillary lymph nodes."
 HEART = "Normal heart size. No pericardial effusion. No thoracic aortic aneurysm."
 BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visualized bones."
+NORMALS = (HEART, "No suspicious pulmonary nodule or mass. No consolidation.", "The trachea and main bronchi are patent.",
+           "No pleural effusion, thickening or nodularity.", MEDIASTINUM, BONES,
+           "No focal lesion in the visualized liver or adrenal glands.")
+
+
+def with_normals(other):
+    """醫師自己寫了各部位的正常句，又在 Others 寫了異常（系統不再自動印正常句）。"""
+    return "\r\n".join(["Findings:", "", "Normal:", *NORMALS, "", "Others:", other, "", "Impression:", "x"])
 
 
 @pytest.mark.parametrize("other, line", [
@@ -177,9 +192,8 @@ BONES = "No chest wall mass. No suspicious lytic or sclerotic lesion in the visu
     ("Mediastinal invasion is suspected.", MEDIASTINUM),
 ])
 def test_other_contradicting_normal_sentence_is_flagged(other, line):
-    """other: 的異常放在 Others，該部位的正常句仍會印：要提醒醫師刪改那一句。"""
-    text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
-                                  paragraphs=[{"kind": "other", "title": None, "text": other}])).text
+    """Others 的異常和醫師寫的正常句矛盾：要提醒醫師刪改那一句。"""
+    text = with_normals(other)
     flagged = {text.split("\r\n")[i.line - 1] for i in check_report(text) if "正常句" in i.message}
     assert line in flagged
 
@@ -192,8 +206,7 @@ def test_other_contradicting_normal_sentence_is_flagged(other, line):
                                    "Mediastinal shift due to a left pleural-based lipoma.",
                                    "No invasion of the mediastinum.", "Soft tissue nodule in contact with pleura."])
 def test_unrelated_other_is_not_flagged(other):
-    text = compose(ComposeRequest(keywords="other: x\n", impression=["x"], fields={"contrast": "without"},
-                                  paragraphs=[{"kind": "other", "title": None, "text": other}])).text
+    text = with_normals(other)
     assert [i for i in check_report(text) if "正常句" in i.message] == []
 
 
@@ -227,109 +240,39 @@ def test_by_contrast_needs_both_sentences(tmp_path):
         _load(path)
 
 
-# ---------- 沒有輸入任何異常時的 Impression：依醫師選的檢查目的 ----------
+# ---------- 沒有輸入任何異常時：Impression 留空，不代寫結論 ----------
 
-def impression_of(result):
-    return result.text.split("Impression:\r\n", 1)[1] if "Impression:\r\n" in result.text else ""
-
-
-@pytest.mark.parametrize("purpose, sentence", [
-    ("general", "No acute abnormality in the chest."),
-    ("symptom", "No CT findings in the chest to explain the patient's chest pain."),
-    ("suspected", "No CT evidence of malignancy in the chest."),
-    ("follow_up", "No CT evidence of recurrent or metastatic disease in the chest."),
-    ("follow_up_chest_surgery", "No CT evidence of recurrent or metastatic disease in the chest."),
-    ("staging", "No CT evidence of nodal or distant metastasis in the chest."),
-])
-def test_all_normal_impression_by_purpose(purpose, sentence):
-    fields = {"purpose": purpose, "symptom": "chest pain."}
-    result = draft("", fields=fields)
-    assert impression_of(result) == sentence
-    assert "Impression 尚未輸入" not in result.warnings
-    assert any("原發腫瘤" in w for w in result.warnings) == (purpose == "staging")
-    compared = draft("CMP: 2023/12/18\n", fields=fields)
-    assert impression_of(compared) == f"{sentence}\r\nNo significant change since 2023/12/18."
-    assert any("No significant change" in w for w in compared.warnings)      # 有沒有變化要醫師確認
-    for r in (result, compared):
-        assert check_report(r.text) == []
+LUNG_FORM = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
+             "size_cm": "2.5", "t": ["T1c"], "n": ["N0"], "m": ["M0"]}
 
 
-def test_all_normal_impression_blank_without_purpose_or_symptom():
-    for fields, word in (({}, "檢查目的"), ({"purpose": "symptom"}, "症狀")):
-        result = draft("CMP: 2023/12/18\n", fields=fields)
-        assert impression_of(result) == ""
-        assert any(word in w and "Impression" in w for w in result.warnings)
+@pytest.mark.parametrize("keywords", ["", "CMP: 2023/12/18\n", "No pleural effusion\n", "CMP: 2023/12/18\nLungs are clear\n"])
+def test_impression_is_blank_without_abnormality(keywords):
+    result = draft(keywords)
+    assert result.errors == () and result.text.endswith("\r\n\r\nImpression:")
+    assert "significant change" not in result.text
+    assert any("Impression 請自行填寫" in w for w in result.warnings)
 
 
-def test_purpose_not_used_when_anything_is_entered():
-    for keywords in ("RUL: nodule 5mm\n", "other: coronary artery calcification\n"):
-        text = draft(keywords, fields={"purpose": "general"}).text
-        assert "No acute abnormality" not in text
+def test_impression_is_blank_with_only_a_lung_form():
+    result = compose(ComposeRequest(keywords="", fields={"contrast": "with"}, lung_form=LUNG_FORM))
+    assert result.errors == () and "Impression:\r\n\r\n" in result.text
+    assert "No CT evidence" not in result.text
 
 
-def test_purpose_not_used_with_lung_form():
-    """附上肺癌勾選表表示有腫瘤，不可寫全部正常。"""
-    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
-            "size_cm": "2.5", "t": ["T1c"], "n": ["N0"], "m": ["M0"]}
-    result = compose(ComposeRequest(keywords="", fields={"contrast": "with", "purpose": "suspected"}, lung_form=form))
-    assert result.errors == ()
-    assert "No CT evidence of malignancy" not in result.text
-    assert any("勾選表" in w and "Impression" in w for w in result.warnings)
-
-
-def test_general_purpose_with_cancer_history_is_flagged():
-    fields = {"purpose": "general", "clinical_info": "Colon cancer s/p operation"}
-    assert any("癌症" in w for w in draft("", fields=fields).warnings)
-    assert not any("癌症" in w for w in draft("", fields={**fields, "purpose": "follow_up"}).warnings)
-
-
-POST_OP = "Expected postsurgical changes. No new soft tissue mass to suggest local recurrence."
-
-
-def test_chest_surgery_follow_up_adds_postsurgical_sentence():
-    fields = {"purpose": "follow_up_chest_surgery"}
-    result = draft("", fields=fields)
-    assert f"Lungs:\r\n{POST_OP}\r\nNo suspicious pulmonary nodule or mass. No consolidation.\r\n" in result.text
-    assert any("術後變化" in w for w in result.warnings)
-    assert not any("沒有印這" in w for w in result.warnings)
-    # 其他檢查目的、有輸入異常、附勾選表時都不寫
-    assert POST_OP not in draft("", fields={"purpose": "follow_up"}).text
-    assert POST_OP not in draft("other: coronary artery calcification\n", fields=fields).text
-    form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
-            "size_cm": "2.5", "t": ["T1c"], "n": ["N0"], "m": ["M0"]}
-    with_form = compose(ComposeRequest(keywords="", fields={"contrast": "with", **fields}, lung_form=form))
-    assert with_form.errors == () and POST_OP not in with_form.text
-
-
-def test_purpose_findings_need_known_section(tmp_path):
-    from app.formats import _load
-    path = tmp_path / "Z.yaml"
-    path.write_text("id: Z\nname: z\nfindings:\n  free: true\nimpression:\n  all_normal_by_purpose:\n"
-                    "    p: {label: p, text: t, findings: {lungs: x}}\n", encoding="utf-8")
-    with pytest.raises(ValueError):
-        _load(path)
-
-
-@pytest.mark.parametrize("history", ["Lung ca s/p op", "HCC", "NSCLC", "breast tumor", "multiple meta", "cancers",
-                                     "leukemia", "肺腫瘤"])
-def test_cancer_history_abbreviations_are_flagged(history):
-    assert any("癌症" in w for w in draft("", fields={"purpose": "general", "clinical_info": history}).warnings)
-
-
-@pytest.mark.parametrize("history", ["cough", "chest pain", "health check", "cardiac murmur"])
-def test_non_cancer_history_is_not_flagged(history):
-    assert not any("癌症" in w for w in draft("", fields={"purpose": "general", "clinical_info": history}).warnings)
+def test_exam_purpose_is_no_longer_accepted():
+    assert draft("", fields={"purpose": "general"}).text is None
 
 
 @pytest.mark.parametrize("nodes, flagged", [(None, True), ("Enlarged right hilar lymph node 15 mm.", False)])
 def test_n_stage_needs_abnormal_lymph_node_description(nodes, flagged):
-    """統一格式一定印「No enlarged … lymph nodes」：勾 N1 時，這句不算有描述淋巴結。"""
+    """醫師寫了 No lymphadenopathy：勾 N1 時，這句不算有描述淋巴結。"""
     form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RLL"], "size": "measurable",
             "size_cm": "2.5", "t": ["T1c"], "n": ["N1"], "m": ["M0"]}
     paragraphs = [{"kind": "lobe", "title": "Right Lower Lobe", "text": "A mass measuring 25 mm in the RLL."}]
     if nodes:
         paragraphs.append({"kind": "other", "title": None, "text": nodes})
-    text = compose(ComposeRequest(keywords="RLL: mass 25mm\n", fields={"contrast": "with"}, paragraphs=paragraphs,
+    text = compose(ComposeRequest(keywords="RLL: mass 25mm\nNo lymphadenopathy\n", fields={"contrast": "with"}, paragraphs=paragraphs,
                                   impression=["A mass measuring 25 mm in the RLL."], lung_form=form)).text
     assert any(i.item == 6 for i in check_report(text)) == flagged
 
@@ -339,13 +282,13 @@ def test_t4_invasion_ticked_asks_to_confirm_no_mediastinal_mass(t, flagged):
     form = {"imaging_date": "2026/12/01", "modality": ["CT"], "location": ["RUL"], "size": "measurable",
             "size_cm": "2.5", "t": [t], "n": ["N0"], "m": ["M0"]}
     result = compose(ComposeRequest(
-        keywords="RUL: mass 25mm\n", fields={"contrast": "with"}, lung_form=form, impression=["A 25 mm mass in the RUL."],
+        keywords="RUL: mass 25mm\nNo mediastinal mass\n", fields={"contrast": "with"}, lung_form=form, impression=["A 25 mm mass in the RUL."],
         paragraphs=[{"kind": "lobe", "title": "Right Upper Lobe", "text": "A mass measuring 25 mm in the RUL."}]))
     assert result.errors == ()
     lines = result.text.split("\r\n")
     hits = [i for i in check_report(result.text) if "T4" in i.message and "縱隔" in i.message]
     assert bool(hits) == flagged
-    assert all(lines[i.line - 1] == MEDIASTINUM for i in hits)
+    assert all(lines[i.line - 1] == "No mediastinal mass." for i in hits)
 
 
 @pytest.mark.parametrize("word", ["lung ", "liver ", "mass mediastinal "])
@@ -365,7 +308,3 @@ def test_heading_of_three_lobes_is_not_flagged():
     text = draft("LUL: nodule 5mm\nRUL/RML/RLL: multiple nodules\n").text
     assert "Right Upper Lobe, Right Middle Lobe, Right Lower Lobe:" in text
     assert [i for i in check_report(text) if i.item == 3] == []
-
-
-def test_invalid_purpose_is_error():
-    assert draft("", fields={"purpose": "x"}).text is None
