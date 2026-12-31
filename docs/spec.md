@@ -21,7 +21,8 @@
 | E | 自由格式（多處異常） | `config/formats/E.yaml` |
 
 規則：
-- 沒輸入的段落套用該格式的正常句（逐字）。
+- 統一格式（沒寫「格式:」時使用）：只印醫師寫到的部位，沒提到的段落不印、不代寫正常句（使用者決定 2026/12/31）。
+- 醫師明寫格式 A–D 時：沒輸入的段落套用該格式的正常句（逐字）。
 - 有異常的肺葉在 A、C 格式中各自成一段，放在 Findings 最前面。
 - Impression：把異常逐條編號重寫，最重要的放第一條。
 
@@ -92,7 +93,7 @@ rec: biopsy or imaging 3m
 
 | 編號 | 功能 | 驗收標準 | 優先 |
 | --- | --- | --- | --- |
-| F1 | 選格式並產生正常段落 | 未輸入的段落與設定檔正常句逐字相同 | 必要 |
+| F1 | 依格式產生段落 | 統一格式：沒提到的段落不印；格式 A–D：未輸入的段落與設定檔正常句逐字相同 | 必要 |
 | F2 | 異常關鍵字寫成句子（LLM） | 每句對得回一個關鍵字；不出現關鍵字以外的部位、大小、日期 | 必要 |
 | F3 | 產生 Impression | 每個異常都出現；部位、大小、日期與 Findings 相同 | 必要 |
 | F4 | 輸出肺癌勾選表 | 與 `lung_form.txt` 逐字一致（含 ■□、縮排、CRLF） | 必要 |
@@ -209,7 +210,7 @@ rec: biopsy or imaging 3m
 - 「T 分期取所有勾選條件中最高者」是否也適用於 TX、T0、Tis：目前這三項與其他 T 同時勾選時回報「T 勾選了多個類別」（例如 Tis＋T1a 不自動取 T1a）
 - N、M 勾了多個類別時是否也取最高者（例如 M1a 胸膜積水＋M1b 單一胸外轉移 → M1b；N1＋N2a → N2a）：目前回報「勾選了多個類別」請醫師只留一個
 - 格式 A 的 Recommendation 預設句需要月數（`{months}`），沒給月數時目前不印 Recommendation；格式 B 沒給簡稱（`{primary_cancer_short}`）時不印全部正常的 Impression 與 Recommendation
-- 寬鬆輸入（`app/loose.py`，見 `docs/decisions.md` 2026/12/29）：(1) 病灶和手術寫在同一行（例如 `Rt lung nodules post Rt VATS`）時，目前提問「目前仍有，還是已手術切除？」，答已切除只寫手術史；沒回答就照原文印並提醒，這樣問是否恰當；(2) 各部位的詞表與放的段落（例如冠狀動脈放 Heart、乳房與胸壁放 Chest Wall and Bones、甲狀腺放 Others）是否正確；(3) 只寫左右側的肺部發現印在 `Right Lung:`／`Left Lung:`／`Both Lungs:` 小標題下，是否可以；(4) 有異常的段落整段不印正常句（例如寫了縱隔小淋巴結，就不印 `No mediastinal mass.`），是否可以；(5) `No A and B`（沒有寫左右側、肺葉或大小時）當成兩者都沒有，是否符合醫師的寫法
+- 寬鬆輸入（`app/loose.py`，見 `docs/decisions.md` 2026/12/29）：(1) 病灶和手術寫在同一行（例如 `Rt lung nodules post Rt VATS`）時，目前提問「目前仍有，還是已手術切除？」，答已切除只寫手術史；沒回答就照原文印並提醒，這樣問是否恰當；(2) 各部位的詞表與放的段落（例如冠狀動脈放 Heart、乳房與胸壁放 Chest Wall and Bones、甲狀腺放 Others）是否正確；(3) 只寫左右側的肺部發現印在 `Right Lung:`／`Left Lung:`／`Both Lungs:` 小標題下，是否可以；(4) `No A and B`（沒有寫左右側、肺葉或大小時）當成兩者都沒有，是否符合醫師的寫法
 - 關鍵字一行寫不下時能否換行接續（目前沒有冒號的行會回報錯誤）；`CMP` 只有年月（如 `2023/03`）時目前回報錯誤、不補日
 - LLM 寫異常句（`app/sentences.py`）：(1) prompt 範例（`app/prompts/sentence_examples.yaml`，取自 report_03、06、09 並刪去關鍵字沒有的內容；另有一個虛構範例示範 `prev` 寫成 previously、`R/O` 寫成 differential diagnosis includes，2026/12/30）是否可用；(2) 逐句比對的部位詞與發現詞表是否需要增減（例如 post-op 與 stitches 視為同一類、decrease 與 response 視為同一類）；(3) 多個肺葉寫在同一行時，段落標題目前印 `Right Middle Lobe, Right Lower Lobe`；(4) `other` 的句子目前不放標題，放在報告哪個段落待定；(5) LLM 無法使用時改放關鍵字原文，Impression 印成 `LLL: part solid nodule 16.3mm, ...`，是否可以
 - 報告檢查（F6，`app/report_checks.py`）的判定方式請確認：(1) report_06（Findings 寫 `MLL`、Impression 寫 right lower lobe）與 report_16（上葉標題下寫 LLL 的病灶）不在 spec 列出的錯誤範例中，但程式判定為不一致，是否確為錯誤；(2) 檢查項 5 以 Impression 第一項當作主要病灶，與 Location 比對；(3) 檢查項 4 的判讀類別只分 malignant（meta、malignancy、carcinoma、tumor…）、indeterminate、benign（benign、inflammatory），是否要增加；(4) Findings 沒寫比較日期而 Impression 寫了（report_02、05、07）目前不提醒；(5) N2 未細分也列入檢查項 7
@@ -221,7 +222,7 @@ rec: biopsy or imaging 3m
 
 會印出可能錯誤的分期或判讀，而且系統沒有提醒。能改成 B 類做法的先改；不能改的集中成是非題，一次問完。
 
-- 統一格式的正常句（`config/formats/U.yaml`，見 `docs/decisions.md` 2026/12/29）：部分句子由使用者提供（網路資料＋AI 整理），不是醫師原文；沒輸入的部位會自動印出，等於替醫師寫下陰性結論（例如縱隔腫塊、鎖骨上與腋下淋巴結、胸壁腫塊、氣管通暢、肝臟與腎上腺），請醫師逐句確認。沒有輸入異常時的 Impression（依檢查目的，6 種，另有「No significant change since…」）與胸部腫瘤術後追蹤的術後變化句也是暫定句。題目見 `docs/doctor-review/unified-format-sample.md` 問題 1、2
+- 統一格式沒有輸入異常時的 Impression（`config/formats/U.yaml`，依檢查目的，6 種，另有「No significant change since…」）：句子由使用者提供（網路資料＋AI 整理），不是醫師原文，等於替醫師寫下陰性結論，請醫師逐句確認。題目見 `docs/doctor-review/unified-format-sample.md` 問題 2。Findings 的正常句已於 2026/12/31 取消，不必再確認
 
 ### 上線前試用（約 15 分鐘，取代逐條確認）
 

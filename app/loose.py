@@ -2,7 +2,7 @@
 
     non-contrast                                  → 顯影劑
     Stable calcified nodules in LUL               → 肺葉（Lungs 段）
-    No cardiomegaly                               → 否定句：已有正常句就不重複印
+    No cardiomegaly                               → 否定句：照印在該部位的段落
     S/P vertebroplasty of wedge deformity of T12  → Chest Wall and Bones
 
 原本的「RUL: …」「CMP: …」「other: …」「rec: …」照舊，由 app/keywords.py 解析；寫了「格式:」就完全照舊寫法。
@@ -98,10 +98,9 @@ _NORMAL_REST = re.compile(r"\b(?:normal|unremarkable|clear|patent|heart|cardiac|
                           r"|fields?|mediastinum|pleurae?|liver|spleen|kidneys?|adrenals?|glands?|gallbladder|pancreas|aorta|great|vessels?|bones?|osseous"
                           r"|structures?|chest\s+wall|spine|upper\s+abdom\w*|organs?|visualized|within|limits|both|bilateral(?:ly)?|grossly|otherwise|appears?"
                           r"|is|are|the|of|and|in)\b|[\s.,:]", _I)
-_NORMAL_COVERED = re.compile(r"\b(?:heart|cardiac|trachea|airways?|bronch(?:i|us)|lungs?)\b", _I)     # U.yaml 的正常句已寫到的
 _BUT = re.compile(r"\b(?:but|however|except)\b", _I)
 _LN_SITE = r"(?:(?:mediastinal|mediastinum|hilar|axillary|supraclavicular)(?:\s*(?:,|/|\bor\b|\band\b)\s*|\s+))*"
-_COVERED = [  # 這些否定的內容已寫在 U.yaml 的正常句
+_NEGATED_IN = [  # 否定的內容屬於哪一段
     (HEART, re.compile(r"\bcardiomegaly\b|\b(?:heart|cardiac)\s+enlargement\b|\benlarged\s+heart\b"
                        r"|\b(?:pleural\s+(?:or|and)\s+)?pericardial\s+effusions?\b|\b(?:thoracic\s+)?aortic\s+aneurysms?\b", _I)),
     (NODES, re.compile(rf"\bmediastin(?:al|um)\s+mass(?:es)?\b|\b(?:enlarged\s+)?{_LN_SITE}(?:lymphadenopath\w*|LAPs?\b)"
@@ -191,7 +190,6 @@ class Question:
 class Negative:
     sections: tuple[str, ...]
     text: str
-    covered: bool                              # 內容已寫在這些段落的正常句
 
 
 @dataclass(frozen=True)
@@ -201,7 +199,6 @@ class Interpretation:
     negatives: tuple[Negative, ...] = ()
     questions: tuple[Question, ...] = ()
     notes: tuple[str, ...] = ()
-    mixed: tuple[str, ...] = ()                # 發現和別的部位寫在一起、放在別段的段落：不可印正常句
 
 
 @dataclass
@@ -213,7 +210,6 @@ class _Piece:
     side: str | None = None                    # Right／Left／Both
     surgery: bool = False
     raw: bool = False                          # 意思不明：照原文印，不交給 LLM
-    mixed: tuple[str, ...] = ()                # 這一項也寫到的其他段落
 
 
 # ---------- 小工具 ----------
@@ -351,7 +347,7 @@ def _separate(left: str, sep: str, right: str) -> bool:
     if not _has_finding(left) or not _has_finding(right):
         return False
     if _NEGATIVE.match(right):                  # RUL nodule, no calcification 是在描述結節，不拆
-        return bool(_covered(right)[0] or _sections(right))
+        return bool(_negated_sections(right) or _sections(right))
     if _NEGATIVE.match(left):
         return _surely_positive(left, sep, right)
     if re.search(r"\binva\w*|\babut\w*|\bextend\w*|\bextension\b|\bretract\w*", right, _I):
@@ -400,16 +396,15 @@ def _surgery_clause(text: str) -> tuple[str, str]:
     return text, ""
 
 
-def _covered(text: str) -> tuple[list[str], bool]:
+def _negated_sections(text: str) -> list[str]:
     sections, rest = [], text
-    for key, pattern in _COVERED:
+    for key, pattern in _NEGATED_IN:
         if pattern.search(text if key in (HEART, PLEURA) else rest):
             sections.append(key)
             rest = pattern.sub(" ", rest)
-    covered = bool(sections) and not _FILLER.sub("", rest)
-    if not covered and LUNGS in sections and not re.search(r"\bconsolidat\w*|\blungs?\b|\bpulmonary\b", text, _I) and (_sections(text) or _NECK.search(text)):
+    if _FILLER.sub("", rest) and LUNGS in sections and not re.search(r"\bconsolidat\w*|\blungs?\b|\bpulmonary\b", text, _I) and (_sections(text) or _NECK.search(text)):
         sections.remove(LUNGS)                  # No renal mass、No thyroid nodule 不是肺部
-    return sections, covered
+    return sections
 
 
 def _negative(text: str) -> Negative | None:
@@ -417,9 +412,8 @@ def _negative(text: str) -> Negative | None:
     if _BUT.search(text):
         return None
     if _NEGATIVE.match(text):
-        sections, covered = _covered(text)
-        sections = sections or _sections(text) or ([LUNGS] if _LUNG.search(text) and not _NECK.search(text) else [])
-        return Negative(tuple(dict.fromkeys(sections)), tidy(text), covered)
+        sections = _negated_sections(text) or _sections(text) or ([LUNGS] if _LUNG.search(text) and not _NECK.search(text) else [])
+        return Negative(tuple(dict.fromkeys(sections)), tidy(text))
     if m := _TRAILING_NO.fullmatch(text):
         head = m.group(1)
         if inner := (None if _NEGATIVE.match(head) else _negative(f"No {head}")):
@@ -430,7 +424,7 @@ def _negative(text: str) -> Negative | None:
         sections = _sections(text) or ([LUNGS] if re.search(r"\blungs?\b", text, _I) else [AIRWAYS] if re.search(r"\bairways?\b|\bbronch", text, _I)
                                        else [ABDOMEN] if re.search(r"\babdom\w*|\bpancreas\b", text, _I) else [PLEURA] if re.search(r"\bpleura", text, _I) else [])
         if sections:
-            return Negative(tuple(sections[:1]), tidy(text), bool(_NORMAL_COVERED.search(text)))
+            return Negative(tuple(sections[:1]), tidy(text))
     return None
 
 
@@ -654,16 +648,14 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         cmp_date = _ask_date(found.bad_date or compared, bool(found.bad_date), answers, questions, notes)
     parsed = _build(strict, strict_parts, [*pieces, *too_long], cmp_date)
 
-    mixed = {s for p in pieces for s in p.mixed}
     for n, part in strict_parts:                # RUL: mass with mediastinal lymphadenopathy
         m = _KEYED.match(part)
         if m and _lobes(m.group(1)) and (others := [s for s in _sections(part[m.end():]) if s != AIRWAYS]):
-            mixed.update(others)
             notes.append(_mixed_note(n, [LUNGS, *others], "/".join(_lobes(m.group(1))) + " 下面"))
     contrast = next(iter(found.contrast)) if len(found.contrast) == 1 else None
     order = {"negative": 0, "resected": 0, "join": 1, "cmp_date": 2, "lobe": 3}
     questions.sort(key=lambda q: order[q.id.split(":")[0]])
-    return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes), tuple(sorted(mixed)))
+    return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes))
 
 
 def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
@@ -722,7 +714,7 @@ def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -
                 return _negative(segment[cut.end():]), head[:cut.start()]
             if value is None:
                 notes.append(f"第 {n} 行最後寫的「沒有」看不出包含幾個發現，照原文印出，請確認")
-            return Negative(tuple(_sections(head)) or (LUNGS,), tidy(segment), False), ""
+            return Negative(tuple(_sections(head)) or (LUNGS,), tidy(segment)), ""
     joint = _doubtful(segment)
     if joint:
         head, tail = segment[:joint.start()], segment[joint.end():]
@@ -733,8 +725,8 @@ def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -
             return _negative(head), tail.strip()
         if value is None:
             notes.append(f"第 {n} 行 No 後面接的其他發現，看不出是有還是沒有，照原文印出，請確認")
-            sections = _sections(head) or _covered(head)[0] or [LUNGS]
-            return Negative(tuple(sections), tidy(segment), False), ""
+            sections = _sections(head) or _negated_sections(head) or [LUNGS]
+            return Negative(tuple(sections), tidy(segment)), ""
     negative = _negative(segment)
     return (negative, "") if negative else (None, segment)
 
@@ -875,11 +867,11 @@ def _place(n: int, key: str, text: str, answers, questions, notes, ask_lobe: boo
         mixed = tuple(s for s in sections if s != AIRWAYS)
         if mixed:
             notes.append(_mixed_note(n, [LUNGS, *mixed], "/".join(lobes) + " 下面"))
-        return _Piece(n, text, lobes=lobes, mixed=mixed)
+        return _Piece(n, text, lobes=lobes)
     if sections:
         if len(sections) > 1:
             notes.append(_mixed_note(n, sections, f"「{_SECTION_NAMES[sections[0]]}」"))
-        return _Piece(n, text, section=sections[0], mixed=tuple(sections[1:]))
+        return _Piece(n, text, section=sections[0])
     if _NECK.search(text):
         return _Piece(n, text)
     side = _side(text)
@@ -903,8 +895,8 @@ def _place(n: int, key: str, text: str, answers, questions, notes, ask_lobe: boo
 
 def _mixed_note(n: int, sections: list[str], where: str) -> str:
     names = "、".join(_SECTION_NAMES[s] for s in sections)
-    return (f"第 {n} 行好像把幾個部位（{names}）的發現寫在一起，目前全部放在{where if where.startswith('「') else ' ' + where}，"
-            "這幾個部位都沒有印正常句。如果是不同的發現，請各寫一行，再按「產生草稿」")
+    return (f"第 {n} 行好像把幾個部位（{names}）的發現寫在一起，目前全部放在{where if where.startswith('「') else ' ' + where}。"
+            "如果是不同的發現，請各寫一行，再按「產生草稿」")
 
 
 def _ask_date(n: int, unreadable: bool, answers, questions, notes) -> str | None:

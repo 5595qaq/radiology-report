@@ -13,7 +13,7 @@ from app.api import get_llm
 from app.keywords import parse_keywords
 from app.llm import LLMBusy, LLMConfigError, LLMError, LLMTruncated
 from app.main import app
-from app.sentences import EXAMPLES, MAX_LLM_UNITS, build_prompt, build_units, check_examples, write_sentences
+from app.sentences import EXAMPLES, MAX_LLM_UNITS, NEGATION_ADDED, NEGATION_DROPPED, build_prompt, build_units, check_examples, write_sentences
 
 SENTINEL = "SENTINEL_1234"
 
@@ -720,3 +720,90 @@ def test_differential_on_its_own_finding_is_not_flagged():
     assert _impression_issues(
         ("Nodule in the right upper lobe measuring 7 mm, previously 5 mm.", ["F1.1", "F1.2"]),
         ("Mass in the left lower lobe measuring 3.1 cm, with differential diagnosis including malignancy.", ["F2.1", "F2.2"])) == [(), ()]
+
+
+# ---------- 否定：LLM 不可把「有」寫成「沒有」，也不可自己加正常描述 ----------
+
+def _negation_flags(keywords: str, sentence: str, impression: str = "Lesion as described."):
+    """keywords 為一個肺葉的項目（分號分開）；全部寫在同一句。"""
+    from app.sentences import Item, Unit, _verify
+    items = tuple(Item(f"F1.{n}", k.strip()) for n, k in enumerate(keywords.split(";"), 1))
+    unit = Unit(id="F1", kind="lobe", index=0, title="Right Upper Lobe", location="right upper lobe", lobes=("RUL",), items=items)
+    cite = [i.id for i in items]
+    out = _verify([unit], reply({"F1": [(sentence, cite)]}, [(impression, cite)]), None)
+    issues = out.sentences["F1"][0].issues
+    return NEGATION_ADDED in issues, NEGATION_DROPPED in issues, out.impression[0][1].issues
+
+
+@pytest.mark.parametrize("keywords, sentence", [
+    ("nodule 8mm", "No nodule is seen in the RUL."),
+    ("nodule 8mm", "No other nodules are seen in the right upper lobe."),
+    ("nodule 8mm", "An 8 mm nodule. The heart is unremarkable."),
+    ("nodule 8mm", "An 8 mm nodule. The airways are patent."),
+    ("nodule 8mm", "An 8 mm nodule. The remaining lung is clear."),
+    ("nodule 8mm", "An 8 mm nodule. No other abnormality is identified."),
+    ("nodule 8mm", "An 8 mm nodule with no evidence of spiculation."),
+    ("nodule 8mm; pleural effusion", "An 8 mm nodule without pleural effusion."),
+    ("nodule 8mm; pleural effusion", "An 8 mm nodule. Pleural effusion is not seen."),
+    ("nodule 8mm; pleural effusion", "An 8 mm nodule. Pleural effusion is absent."),
+    ("calcified nodule 8mm", "A noncalcified 8 mm nodule."),
+    ("nodule 8mm; no calcification", "No nodule and no calcification, 8 mm."),
+    ("nodule 8mm; no spiculation", "An 8 mm nodule without spiculation. The heart is normal."),
+    ("nodule 8mm; no calcification; cavity", "An 8 mm nodule without calcification or cavity."),
+    ("nodule 8mm; no calcification; cavity; fibrosis", "An 8 mm nodule without calcification, cavity, or fibrosis."),
+])
+def test_added_negation_is_flagged(keywords, sentence):
+    assert _negation_flags(keywords, sentence)[0]
+
+
+@pytest.mark.parametrize("keywords, sentence", [
+    ("nodule 8mm; no calcification", "A calcified 8 mm nodule."),
+    ("nodule 8mm; without cavitation", "An 8 mm nodule with cavitation."),
+    ("nodule 8mm; calcification (-)", "An 8 mm nodule with calcification."),
+    ("nodule 8mm; no calcification", "An 8 mm nodule."),
+    ("nodule 8mm; no spiculation", "A spiculated 8 mm nodule."),
+])
+def test_dropped_negation_is_flagged(keywords, sentence):
+    assert _negation_flags(keywords, sentence)[1]
+
+
+@pytest.mark.parametrize("keywords, sentence", [
+    ("nodule 8mm; no calcification", "An 8 mm nodule without calcification."),
+    ("nodule 8mm; calcification (-)", "An 8 mm nodule with no evidence of calcification."),
+    ("nodule 8mm; calcification: no", "An 8 mm nodule. Calcification is not identified."),
+    ("nodule 8mm; w/o calcification", "An 8 mm non-calcified nodule."),
+    ("noncalcified nodule 8mm", "An 8 mm nodule without calcification."),
+    ("nodule 8mm; no spiculation", "An 8 mm nodule with no evidence of spiculation."),
+    ("nodule 8mm; no cavity or calcification", "An 8 mm nodule without cavitation or calcification."),
+    ("nodule 8mm; no calcification; cavity", "An 8 mm nodule without calcification, with a cavity."),
+    ("nodule 8mm; no calcification; cavity", "An 8 mm nodule without calcification but with a cavity."),
+    ("nodule 8mm; stable", "An 8 mm nodule with no significant interval change."),
+    ("nodule 8mm; stable", "An 8 mm nodule, not significantly changed."),
+    ("nodule 8mm; R/O malignancy", "An 8 mm nodule; malignancy cannot be excluded."),
+    ("nodule 8mm; unlikely malignancy", "An 8 mm nodule, not likely malignancy."),
+    ("clear cell carcinoma meta; nodule 8mm", "An 8 mm nodule, clear cell carcinoma metastasis."),
+    ("nodule 5.5mm", "A 5.5 mm nodule."),
+])
+def test_faithful_negation_is_not_flagged(keywords, sentence):
+    assert _negation_flags(keywords, sentence)[:2] == (False, False)
+
+
+@pytest.mark.parametrize("impression, added, dropped", [
+    ("No nodule in the RUL.", True, False),
+    ("Calcified 8 mm nodule in the RUL.", False, True),
+    ("Nodule in the RUL, 8 mm.", False, False),                 # Impression 可以省略沒有的特徵
+    ("Noncalcified 8 mm nodule in the RUL.", False, False),
+])
+def test_impression_negation(impression, added, dropped):
+    issues = _negation_flags("nodule 8mm; no calcification", "An 8 mm nodule without calcification.", impression)[2]
+    assert (NEGATION_ADDED in issues, NEGATION_DROPPED in issues) == (added, dropped)
+
+
+@pytest.mark.parametrize("word", ["nodule ", "not ", "clear ", "no nodule, ", "no a or "])
+def test_negation_check_is_fast_on_very_long_text(word):
+    from time import perf_counter
+
+    from app.sentences import negation_added
+    start = perf_counter()
+    negation_added((word * 5000)[:19000], ["nodule"])
+    assert perf_counter() - start < 2

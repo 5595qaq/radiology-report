@@ -324,6 +324,8 @@ _LEFTOVER = re.compile(r"(?<![\w/])(?:c/r/o|r/o|s/o|d/d|f/u)(?![\w/])|\bDDx\b|\b
                        re.IGNORECASE)
 # GGN（ground-glass nodule）= GGO 類 + nodule，比對前先展開
 _GGN = re.compile(r"\bGGNs?\b", re.IGNORECASE)
+NEGATION_ADDED = "這句寫了「沒有」或「正常」，但關鍵字沒有這樣寫，請確認或刪除"
+NEGATION_DROPPED = "關鍵字寫了「沒有」，但這句沒有寫出來，或寫成「有」，請對照關鍵字修改"
 NO_SOURCE = "沒有對應的關鍵字"
 WRONG_SOURCE = "對應的關鍵字不在這一段"
 
@@ -417,6 +419,102 @@ def check_text(text: str, allowed: Facts) -> list[str]:
     return issues
 
 
+# ---------- 否定的比對：「有」不可寫成「沒有」，也不可自己加正常描述 ----------
+
+_SEEN = (r"(?:seen|noted|found|identified|present|detected|evident|visible|observed|visuali[sz]ed"
+         r"|demonstrated|appreciated)")
+_CHANGE_TERMS = {"stable", "new", "increase", "decrease"}      # no change、not increased 說的是變化，不是沒有這個發現
+_CHANGE = re.compile(r"\bchang\w*|\bdifferen\w*|\bgrowth\b", re.IGNORECASE)
+_NOT_NEGATION = re.compile(rf"{_UNLIKELY}|\bcannot\s+be\s+(?:excluded|ruled\s+out)\b|\bnot\s+(?:be\s+)?excluded\b"
+                           r"|\bno\.?\s*[0-9]+\b|\bclear[- ]cell\b", re.IGNORECASE)
+# 否定的範圍到這些字為止（without calcification but with a cavity）
+_CLAUSE_END = re.compile(r"\b(?:but|however|except|although|while|whereas|with|and\s+(?:an?|there))\b", re.IGNORECASE)
+_NO = r"(?:\b(?:no|not|without|absence\s+of|negative\s+for|free\s+of|nor|neither|nil)\b|(?<!\w)w/o\b|無|沒有|未見)"
+_ITEM = r"[^,;.]*"
+# 逗號後面只有接成「A, B, or C」時才算在同一個否定裡
+_NEGATED_AFTER = re.compile(rf"{_NO}((?:{_ITEM}(?:,{_ITEM}){{0,5}}?\b(?:or|nor)\b)?{_ITEM})", re.IGNORECASE)
+# 以下兩種逐子句比對（_CLAUSE），不用「開頭任意文字＋標記」的寫法：沒有標點的超長文字會很慢
+_CLAUSE = re.compile(r"[^,;.]+")
+_NEGATED_BEFORE = re.compile(rf"\b(?:not\s+(?:[a-z]{{1,20}}ly\s+)?{_SEEN}|absent)\b|\(\s*-\s*\)|:\s*(?:no|none|nil|negative|absent)\b",
+                             re.IGNORECASE)
+_NON_PREFIX = re.compile(r"\bnon-?(?=[a-z]{4})([a-z]+)", re.IGNORECASE)          # noncalcified
+_NORMAL_WORD = re.compile(r"\b(?:normal|unremarkable|clear|patent|intact)\b", re.IGNORECASE)
+_PLAIN_WORDS = set("the a an is are was were be been of in on at to for and or any there evidence definite significant obvious "
+                   "gross seen noted found identified present detected evident visible observed visualized other within "
+                   "limits size appear appears lobe right left upper lower middle this that these it its which show shows".split())
+
+
+@dataclass(frozen=True)
+class Negation:
+    """一個「沒有／正常」：terms 為詞表認得的發現；認不得時用 words 比對。兩者皆空表示看不出否定的是什麼。"""
+    terms: frozenset[str]
+    words: frozenset[str] = frozenset()
+
+
+def _negations(text: str) -> tuple[list[Negation], str]:
+    """（所有否定與正常描述, 去掉否定後剩下的文字）。"""
+    text = re.sub(r"(?<=[0-9])\.(?=[0-9])", "_", text)               # 小數點不是句點
+    text = _CLAUSE_END.sub(";", _NOT_NEGATION.sub(" ", text))
+    out: list[Negation] = []
+
+    def words(span: str) -> frozenset[str]:
+        return frozenset(w[:6] for w in re.findall(r"[a-z]{3,}", span.lower()) if w not in _PLAIN_WORDS)
+
+    def take(span: str) -> str:
+        found = extract(span).finding
+        if terms := found - _CHANGE_TERMS:
+            out.append(Negation(frozenset(terms)))
+        elif not found and not _CHANGE.search(span):
+            out.append(Negation(frozenset(), words(span)))
+        return " ; "
+
+    def prefixed(m: re.Match) -> str:                               # nonspecific、non-contrast 不是否定某個發現
+        return take(m.group(1)) if extract(m.group(1)).finding else " "
+
+    def before(m: re.Match) -> str:                                 # pleural effusion is not seen、calcification (-)
+        clause = m.group()
+        mark = _NEGATED_BEFORE.search(clause)
+        return take(clause[:mark.start()]) + clause[mark.end():] if mark else clause
+
+    def normal(m: re.Match) -> str:                                 # 只比對說的是哪個部位，不當成否定了某個發現
+        clause = m.group()
+        if not _NORMAL_WORD.search(clause):
+            return clause
+        out.append(Negation(frozenset(), words(_NORMAL_WORD.sub(" ", clause))))
+        return " ; "
+
+    text = _NON_PREFIX.sub(prefixed, _CLAUSE.sub(before, text))
+    text = _NEGATED_AFTER.sub(lambda m: take(m.group(1)), text)
+    return out, _CLAUSE.sub(normal, text)
+
+
+def _backed(negation: Negation, others: list[Negation]) -> bool:
+    """這個否定在 others 裡也有。others 有看不出內容的否定（例如中文）時不判斷，當作有。"""
+    if any(not o.terms and not o.words for o in others):
+        return True
+    if negation.terms:
+        return negation.terms <= frozenset().union(*(o.terms for o in others))
+    known = frozenset().union(*(o.words for o in others))
+    return bool(negation.words & known) if negation.words else bool(others)
+
+
+def negation_added(text: str, keywords: list[str]) -> bool:
+    allowed = [n for k in keywords for n in _negations(k)[0]]
+    return any(not _backed(n, allowed) for n in _negations(text)[0])
+
+
+def negation_dropped(text: str, keywords: list[str], must_write: bool) -> bool:
+    """關鍵字說沒有的發現被寫成有；must_write 時，沒有寫出來也算。"""
+    parts = [_negations(k) for k in keywords]
+    wanted = [n for found, _ in parts for n in found]
+    written, rest = _negations(text)
+    if must_write and any(not _backed(n, written) for n in wanted):
+        return True
+    affirmed = set().union(*(extract(left, keyword=True).finding for _, left in parts))
+    denied = set().union(*(n.terms for n in wanted)) - affirmed
+    return bool(denied & extract(rest).finding)
+
+
 # ---------- 解析 LLM 輸出並比對 ----------
 
 def _clean(text) -> str | None:
@@ -443,6 +541,8 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
     item_unit = {i.id: u.id for u in units for i in u.items}
     allowed = {u.id: _allowed([i.text for i in u.items] + [u.location or ""], set(u.lobes), cmp_date)
                for u in units}
+
+    keywords = {u.id: [i.text for i in u.items] for u in units}
 
     item_cert = {i.id: extract(i.text, keyword=True).certainty for u in units for i in u.items}
 
@@ -478,6 +578,8 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
             elif len(own) < len(sources):
                 issues.append(WRONG_SOURCE)
             cited[uid].update(own)
+            if negation_added(text, keywords[uid]):
+                issues.append(NEGATION_ADDED)
             cert, added = tone(text, own, allowed[uid].certainty)
             for x in own:
                 cites.setdefault(x, []).append(len(out))
@@ -490,6 +592,12 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
                     n = idxs[-1]
                     if HEDGE_DROPPED not in out[n].issues:
                         out[n] = Sentence(out[n].text, out[n].issues + (HEDGE_DROPPED,))
+            # 沒有的發現要在這一段寫出來；標在最後一句引用該項目的句子
+            for item in by_id[uid].items:
+                if negation_dropped(" ".join(s.text for s in out), [item.text], must_write=True):
+                    n = cites.get(item.id, [len(out) - 1])[-1]
+                    if NEGATION_DROPPED not in out[n].issues:
+                        out[n] = Sentence(out[n].text, out[n].issues + (NEGATION_DROPPED,))
             sentences[uid] = out
 
     # 引用了關鍵字卻沒把發現寫出來（漏掉 nodules）也算沒寫進句子
@@ -513,6 +621,11 @@ def _verify(units: list[Unit], output: dict, cmp_date: str | None) -> _Checked:
         for u in scope:
             context |= allowed[u.id]
         issues = check_text(text, context) + tone(text, items, context.certainty)[1]
+        said = [k for u in scope for k in keywords[u.id]]
+        if negation_added(text, said):
+            issues.append(NEGATION_ADDED)
+        if negation_dropped(text, said, must_write=False):   # Impression 可以省略沒有的特徵，但不可寫成有
+            issues.append(NEGATION_DROPPED)
         if not uids:
             issues.append(NO_SOURCE)
         elif len(uids) > 1 and extract(text).certainty:   # 實測：LLL 的 R/O malignancy 被寫到 RUL 的結節

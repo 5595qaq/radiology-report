@@ -1,6 +1,7 @@
 """F1 格式與正常段落（只用規則，不交給 LLM）。
 
-讀 config/formats/*.yaml（醫師原文，不改寫）。醫師沒輸入的段落套用該格式的正常句，逐字照抄。
+讀 config/formats/*.yaml（醫師原文，不改寫）。格式 A–D 醫師沒輸入的段落套用該格式的正常句，逐字照抄；
+統一格式 U 沒有正常句，沒提到的段落不印。
 輸出一律以 CRLF 連接（CLAUDE.md 規則 3）；錯誤與提醒訊息只寫類別或設定檔中的名稱，不回填輸入內容（spec「Log」）。
 
 輸入是已整理好的段落文字；關鍵字解析（#10）、常見句型（#11）、LLM 寫句子（#12）之後接在這一層前面。
@@ -74,7 +75,7 @@ class Format:
     numbered_sections: bool        # D：段落標題加編號
     all_normal: str | None         # 沒有異常時的 Impression（B）
     recommendation: tuple[str, str] | None   # (標題, 預設句)
-    purposes: dict[str, dict] = field(default_factory=dict)   # 檢查目的 → {label, text, note, findings}：全部正常時的 Impression（U）
+    purposes: dict[str, dict] = field(default_factory=dict)   # 檢查目的 → {label, text, note}：全部正常時的 Impression（U）
     all_normal_compared: str | None = None   # 全部正常且有舊片時接在後面的句子（U）
     phrases: tuple[tuple[str, str], ...] = ()   # 常見句型（醫師原文），由 app/phrases.py 使用
 
@@ -155,9 +156,6 @@ def _load(path: Path) -> Format:
     )
     if fmt.id != path.stem:
         raise ValueError(f"{path.name}: id 與檔名不符")
-    with_normal = {s.key for s in sections if s.normal}
-    if any(set(p.get("findings", {})) - with_normal for p in fmt.purposes.values()):
-        raise ValueError(f"{path.name}: 檢查目的的 findings 需對應有正常句的段落")
     return fmt
 
 
@@ -178,7 +176,6 @@ class ReportInput(BaseModel):
     format: FormatId
     fields: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
     sections: dict[Key, Text] = Field(default={}, max_length=MAX_ITEMS)
-    omitted: list[Key] = Field(default=[], max_length=MAX_ITEMS)   # 整段不印（發現寫在別段，不可印正常句）
     paragraphs: list[Paragraph] = Field(default=[], max_length=MAX_ITEMS)
     impression: list[Text] = Field(default=[], max_length=MAX_ITEMS)
     impression_tail: Text | None = None   # 接在 Impression 最後、不編號的一行（D 的追蹤句，依範例 report_04、20）
@@ -291,8 +288,6 @@ def render(data: ReportInput) -> ReportResult:
             paragraphs(s.group)
             continue
         entered = data.sections.get(s.key, "").strip()
-        if not entered and s.key in data.omitted:
-            continue
         if entered:
             block(heading(s.title), entered)
         elif s.normal:

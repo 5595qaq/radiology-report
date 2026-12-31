@@ -175,8 +175,8 @@ def _place(fmt: Format, group: str) -> tuple[str, str | None]:
     if any(s.dynamic and s.group == group for s in fmt.sections):
         return "slot", None
     matches = [s for s in fmt.sections if not s.dynamic and s.group == group]
-    if matches:   # 同類有多段時，選填、沒有正常句的那段（U 的 Others）優先，不蓋掉別段（Upper Abdomen）的正常句
-        return "section", next((s for s in matches if s.optional and not s.normal), matches[0]).key
+    if matches:   # 同類有多段時（U 的 Upper Abdomen 與 Others），看不出部位的放 Others
+        return "section", next((s for s in matches if s.key == "others"), matches[0]).key
     return "none", None
 
 
@@ -198,16 +198,14 @@ def _with_title(p: DraftParagraph) -> str:
     return f"{p.title}:\n{text}" if p.title else text
 
 
-def _add_negatives(fmt: Format, interp: Interpretation, sections: dict[str, str], abnormal: set[str]) -> None:
-    """醫師自己寫的否定句。內容已在正常句時，只有該段有異常（不印正常句）才印；
-    正常句沒有寫到的接在該段最後；看不出部位的放 Others。"""
-    normal = {s.key: s.normal for s in fmt.sections}
+def _add_negatives(fmt: Format, interp: Interpretation, sections: dict[str, str]) -> None:
+    """醫師自己寫的否定與正常描述一律照印：優先接在有異常的段落，看不出部位的放 Others。"""
+    known = {s.key for s in fmt.sections}
+    abnormal = set(sections)
     for negative in interp.negatives:
-        hit = next((k for k in negative.sections if k in abnormal), None)
-        if negative.covered and hit is None:
-            continue
-        key = hit or next((k for k in negative.sections if k in normal), "others")
-        before = sections[key] if key in sections else normal.get(key)
+        key = (next((k for k in negative.sections if k in abnormal), None)
+               or next((k for k in negative.sections if k in known), "others"))
+        before = sections.get(key)
         if key == "lungs" and key in abnormal:    # 肺葉小標題之前，避免看起來屬於最後一個肺葉
             sections[key] = f"{negative.text}\n{before}"
         else:
@@ -319,9 +317,6 @@ def compose(req: ComposeRequest) -> ReportResult:
             texts = [_with_title(p) for p in sorted(placed, key=lambda p: p.title is not None) if p.section == s.key]
             if texts:
                 sections[s.key] = "\n".join([*texts, *([sections[s.key]] if s.key in sections else [])])
-        for s in fmt.sections:                    # 發現和別的部位寫在一起、放在別段：這一段也不可印正常句
-            if s.key in interp.mixed:
-                sections.setdefault(s.key, "")
         replaced = [s.title for s in fmt.sections if s.key in sections and s.normal]
         if replaced:
             warnings.append(f"{'、'.join(replaced)} 有異常，所以沒有印{'這幾段' if len(replaced) > 1 else '這一段'}的正常句。"
@@ -331,20 +326,15 @@ def compose(req: ComposeRequest) -> ReportResult:
         errors.append("檢查目的不正確，請重新選擇")
 
     # ---------- Impression 與 Recommendation ----------
-    abnormal = set(sections)                      # 有異常的段落（之後加的術後句不算）
     impression = [i for i in req.impression if i.strip()]
     if fmt.purposes and not entered:
-        warnings.append("沒有輸入任何異常，各部位都印正常句，請確認")
+        warnings.append("沒有輸入任何異常，Findings 只印您寫的正常描述，請確認" if interp.negatives
+                        else "沒有輸入任何發現，Findings 沒有內容，請確認")
         if not impression:
             text, notes = _all_normal_impression(fmt, fields, req.lung_form is not None)
             impression = [text] if text else []
             warnings += notes
-        # 該檢查目的要多寫的句子（術後變化）接在該段正常句前面；附勾選表表示有腫瘤，不寫
-        extra = fmt.purposes.get(fields.get("purpose", ""), {}).get("findings", {})
-        if extra and req.lung_form is None:
-            sections.update({s.key: f"{extra[s.key]}\n{s.normal}" for s in fmt.sections if s.key in extra})
-            warnings.append("檢查目的是「胸部腫瘤術後追蹤」，已寫術後變化與沒有局部復發的句子，請確認與影像相符")
-    _add_negatives(fmt, interp, sections, abnormal)
+    _add_negatives(fmt, interp, sections)
     tail = apply_phrases(parsed).impression_tail
     impression_tail = None
     if tail and impression and impression[-1].strip() == tail:
@@ -374,7 +364,6 @@ def compose(req: ComposeRequest) -> ReportResult:
     if errors:
         return ReportResult(None, tuple(errors), tuple(warnings))
     result = render(ReportInput(format=fmt.id, fields=fields, sections=sections, paragraphs=paragraphs,
-                                omitted=[k for k, v in sections.items() if not v.strip()],
                                 impression=impression, impression_tail=impression_tail,
                                 recommendation=recommendation))
     warnings += [w for w in result.warnings if w != _OVER]

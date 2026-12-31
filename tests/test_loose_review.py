@@ -29,7 +29,7 @@ def test_normal_line_is_not_a_finding(line):
     assert positives(line) == [] and len(interpret(line).negatives) == 1
 
 
-def test_normal_line_without_a_matching_sentence_is_printed():
+def test_normal_line_is_printed():
     assert "Spleen normal." in section(report("Spleen normal"), "Upper Abdomen")
 
 
@@ -88,7 +88,7 @@ def test_contrast_extravasation_is_not_the_technique():
     ("Left pleural effusion with LLL atelectasis", "Pleura", "No pleural effusion"),
     ("RUL mass with mediastinal lymphadenopathy", "Mediastinum and Lymph Nodes", "No mediastinal mass"),
     ("RUL: mass with mediastinal lymphadenopathy", "Mediastinum and Lymph Nodes", "No mediastinal mass")])
-def test_mixed_line_does_not_leave_a_contradicting_normal_sentence(line, title, normal):
+def test_mixed_line_does_not_print_the_other_section(line, title, normal):
     text = report(line)
     assert normal not in text and f"\r\n{title}:\r\n" not in text
 
@@ -96,7 +96,7 @@ def test_mixed_line_does_not_leave_a_contradicting_normal_sentence(line, title, 
 def test_negative_goes_to_the_named_organ():
     assert "No renal mass." in section(report("No renal mass"), "Upper Abdomen")
     text = report("No thyroid nodule")
-    assert "No thyroid nodule." in section(text, "Others") and "thyroid" not in " ".join(section(text, "Lungs"))
+    assert "No thyroid nodule." in section(text, "Others") and "Lungs:" not in text
 
 
 def test_previous_size_keeps_its_marker():
