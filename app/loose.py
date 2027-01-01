@@ -674,12 +674,12 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         if rest:
             positives.append((n, key, rest))
     for i, (n, lobe_key, segment) in enumerate(found.scoped, 1):      # RUL: No nodule, consolidation
-        lobes = "/".join(_FULL_LOBES[a].title() for a in _lobes(lobe_key))
+        lobes = " and ".join(_FULL_LOBES[a].lower() for a in _lobes(lobe_key))
         number = sum(line == n for line, _, _ in found.scoped[:i])
         found_negatives, rest = _negative_scope(n, f"{n}.lobe{number}", segment, answers, questions, notes)
-        negatives += [_in_lobe(x, lobes) for x in found_negatives]
+        negatives += [y for x in found_negatives for y in _in_lobe(x, lobes)]
         for j, piece in enumerate(_split_findings(rest) if rest else []):
-            if _located(piece):
+            if _elsewhere_than_lobe(piece):
                 positives.append((n, f"{n}.lobe{number}-{j}", piece))
             else:
                 strict_parts.append((n, f"{lobe_key}: {piece}"))
@@ -706,6 +706,28 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes))
 
 
+def _lobe_pieces(key: str, text: str) -> list[tuple[str, str]]:
+    """肺葉後面有看不出的寫法時逐句分開：ask 否定句或要問的、own 這個肺葉確定有的、elsewhere 自己寫了其他部位的。"""
+    out: list[tuple[str, str]] = []
+    for sentence in _sentences(text):
+        trailing = _trailing_cut(sentence)
+        # nodule and consolidation (-) 要問；mass 3 cm, LAP (-) 的 mass 確定有
+        unclear = trailing and "," not in trailing[1].group() and not _SIZE.search(trailing[0][:trailing[1].start()])
+        if unclear:
+            out.append((sentence.strip(), "ask"))
+            continue
+        leading = bool(_NEGATIVE.match(sentence))
+        pieces = _split_findings(sentence if leading else f"{key} {sentence}")
+        for i, piece in enumerate(pieces):
+            if not i and not leading:
+                out.append((piece[len(key):].strip(" ,;"), "own"))
+            elif _NEGATIVE.match(piece):
+                out.append((piece, "ask"))
+            else:
+                out.append((piece, "elsewhere" if _elsewhere_than_lobe(piece) or _negative(piece) else "own"))
+    return [(t, kind) for t, kind in out if t]
+
+
 def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
     """（舊寫法「名稱: 內容」的部分, 其餘要拆成發現的文字）"""
     m = _KEYED.match(part)
@@ -722,8 +744,12 @@ def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
         own, others, scoped = [], [], []
         valid = not parse_keywords(f"{key}: x").errors    # 肺葉打錯時照舊回報錯誤
         for i, chunk in enumerate(re.split(r"\s*;\s*", value)):
+            if i and scoped and not own and (_INTERPRETING.match(chunk) or not _has_finding(chunk) and not _located(chunk)):
+                scoped[-1] += f", {chunk}"                # 說明接在它描述的發現後面，不單獨成為一個發現
+                continue
             if valid and _unclear_scope(chunk) and not (i and _lobes(chunk)):
-                scoped.append((n, key, chunk))
+                for text, kind in _lobe_pieces(key, chunk):
+                    {"own": own, "elsewhere": others, "ask": scoped}[kind].append(text)
                 continue
             if i and (_INTERPRETING.match(chunk) or not _located(chunk) and not _negative(chunk)):
                 own.append(chunk)
@@ -731,7 +757,7 @@ def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
             first, *rest = _split_findings(chunk if i else f"{key} {chunk}") or [""]
             own += [] if i else [first[len(key):].strip(" ,;")]
             others += ([first] if i else []) + rest
-        found.scoped += scoped
+        found.scoped += [(n, key, text) for text in scoped]
         if scoped and not any(own):
             return None, "; ".join(others)
         return f"{key}: {'; '.join(c for c in own if c)}", "; ".join(others)
@@ -762,7 +788,7 @@ def _none_of(head: str, tail: str) -> str:
     if re.match(r"[A-Z][a-z]", tail):
         tail = tail[:1].lower() + tail[1:]
     joints = [j for j in re.finditer(r"\s*,?\s+(?:and|or|nor)\s+|\s*[,&]\s*", tail, _I)
-              if _has_finding(tail[:j.start()]) and _has_finding(tail[j.end():])]
+              if _has_finding(tail[:j.start()]) and _has_finding(tail[j.end():]) and not _INTERPRETING.match(tail[j.end():])]
     if joints:
         return f"{head}, {tail[:joints[-1].start()]} or {tail[joints[-1].end():]}"
     return f"{head} or {tail}"
@@ -791,14 +817,34 @@ def _unclear_scope(text: str) -> bool:
     return any(_doubtful(s) or _trailing_cut(s) for s in (*_sentences(text), *_segments(text)))
 
 
-def _in_lobe(negative: Negative, lobes: str) -> Negative:
-    """肺葉後面的內容：印出時寫明是哪一葉；自己寫了其他部位的（left rib fracture）不加。"""
+def _elsewhere_than_lobe(text: str) -> bool:
+    """自己寫了其他部位（left rib fracture、RLL nodule）；氣道可以屬於肺葉（endobronchial lesion）。"""
+    return bool(_lobes(text) or _side(text) or _NECK.search(text) or set(_sections(text)) - {LUNGS, AIRWAYS})
+
+
+def _in_lobe(negative: Negative, lobes: str) -> list[Negative]:
+    """肺葉後面的內容寫明是哪一葉；自己寫了其他部位的不加。兩種混在一句時分成兩句，避免變成整個胸部都沒有。"""
     mark = f"[{UNCONFIRMED}: "
     marked = negative.text.startswith(mark)
-    own = negative.text[len(mark):-1] if marked else negative.text
-    if set(negative.sections) - {LUNGS} or _lobes(own) or _side(own):
-        return negative
-    return Negative((LUNGS,), f"{mark}{lobes}: {own}]" if marked else f"{lobes}: {own}")
+    text = negative.text[len(mark):-1] if marked else negative.text.rstrip(".")
+    no = None if marked else re.match(r"No\s+", text, _I)
+    parts = re.split(r"\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+", text[no.end():] if no else text, flags=_I)
+    here = [x for x in parts if not _elsewhere_than_lobe(x)]
+    if not here:
+        return [negative]
+
+    def one(body: str, place: str) -> str:
+        return f"{mark}{body}{place}]" if marked else f"{body}{place}."
+    place = f" in the {lobes}"
+    if len(here) == len(parts) or not (marked or no):
+        return [Negative((LUNGS,), one(text, place))]
+    there = [x for x in parts if x not in here]
+
+    def joined(items: list[str]) -> str:
+        if marked:
+            return ", ".join(items)
+        return "No " + " or ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+    return [Negative((LUNGS,), one(joined(here), place)), Negative(_where(" ".join(there)), one(joined(there), ""))]
 
 
 def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -> tuple[list[Negative], str]:

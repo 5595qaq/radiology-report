@@ -396,26 +396,26 @@ LOBE_LINE = "RUL: No nodule, consolidation"
 def test_lobe_value_is_marked_with_its_lobe():
     interp = interpret(LOBE_LINE)
     assert len(interp.questions) == 1 and interp.questions[0].id.startswith("negative:") and interp.parsed.findings == ()
-    assert section(report(LOBE_LINE), "Lungs") == ["Right Upper Lobe: No nodule.", f"[{UNCONFIRMED}: Right Upper Lobe: consolidation]"]
+    assert section(report(LOBE_LINE), "Lungs") == ["No nodule in the right upper lobe.", f"[{UNCONFIRMED}: consolidation in the right upper lobe]"]
 
 
 def test_lobe_value_answers():
     key = interpret(LOBE_LINE).questions[0].id
     everything = interpret(LOBE_LINE, {key: "all"})
-    assert [n.text for n in everything.negatives] == ["Right Upper Lobe: No nodule or consolidation."] and everything.parsed.findings == ()
+    assert [n.text for n in everything.negatives] == ["No nodule or consolidation in the right upper lobe."] and everything.parsed.findings == ()
     first = interpret(LOBE_LINE, {key: "first"})
-    assert [n.text for n in first.negatives] == ["Right Upper Lobe: No nodule."]
+    assert [n.text for n in first.negatives] == ["No nodule in the right upper lobe."]
     assert [(f.lobes, f.items) for f in first.parsed.findings] == [(("RUL",), ("consolidation",))]
 
 
 def test_lobe_value_trailing_negation():
     assert negative_texts("RML/RLL: nodule and consolidation (-)") == [
-        "Right Middle Lobe/Right Lower Lobe: No consolidation.", f"[{UNCONFIRMED}: Right Middle Lobe/Right Lower Lobe: nodule]"]
+        "No consolidation in the right middle lobe and right lower lobe.", f"[{UNCONFIRMED}: nodule in the right middle lobe and right lower lobe]"]
 
 
 def test_part_with_its_own_place_does_not_get_the_lobe():
     line = "RUL: No nodule, left rib fracture"
-    assert negative_texts(line) == ["Right Upper Lobe: No nodule.", f"[{UNCONFIRMED}: left rib fracture]"]
+    assert negative_texts(line) == ["No nodule in the right upper lobe.", f"[{UNCONFIRMED}: left rib fracture]"]
     key = interpret(line).questions[0].id
     assert positives(line, {key: "first"}) == ["chest_wall_bones: left rib fracture"]
 
@@ -440,3 +440,57 @@ def test_wrong_lobe_name_is_still_an_error():
 @pytest.mark.parametrize("line", ["No liver, bone metastases", "other: No liver, bone metastases", "No hepatic, renal mass"])
 def test_list_of_organs_is_not_cut_after_the_organ(line):
     assert not any(n.text in ("No liver.", "No hepatic.") for n in interpret(line).negatives)
+
+
+# ---------- code review：肺葉後面確定有的發現不可變成待確認 ----------
+
+def rul(line, answer=None):
+    """（RUL 的發現, 其他發現, 否定與待確認）"""
+    answers = {q.id: answer for q in interpret(line).questions if q.id.startswith("negative:")} if answer else None
+    i = interpret(line, answers)
+    assert i.parsed.errors == ()
+    return [x for f in i.parsed.findings if f.lobes == ("RUL",) for x in f.items], i, [n.text for n in i.negatives]
+
+
+@pytest.mark.parametrize("line, item, negative", [
+    ("RUL: mass 3 cm, LAP (-)", "mass 3 cm", "No LAP."),
+    ("RUL: nodule 5 mm, calcification (-)", "nodule 5 mm", None),
+    ("RUL: No nodule, GGO 5 mm", "GGO 5 mm", "No nodule in the right upper lobe."),
+])
+def test_definite_lobe_finding_is_kept(line, item, negative):
+    items, _, texts = rul(line)
+    assert item in items and not any(UNCONFIRMED in t for t in texts) and (negative is None or texts == [negative])
+
+
+def test_definite_finding_after_an_unclear_one_is_kept():
+    items, interp, texts = rul("RUL: No nodule, consolidation. GGO 5 mm")
+    assert items == ["GGO 5 mm"] and texts[1] == f"[{UNCONFIRMED}: consolidation in the right upper lobe]"
+    _, interp, texts = rul("RUL: No nodule, consolidation, LLL GGO 5 mm")
+    assert [f.lobes for f in interp.parsed.findings] == [("LLL",)] and not any("GGO" in t for t in texts)
+
+
+def test_unclear_negative_in_a_later_sentence_is_asked():
+    items, interp, texts = rul("RUL: GGO 4 mm. No nodule, consolidation")
+    assert items == ["GGO 4 mm"] and len(interp.questions) == 1
+    assert texts == ["No nodule in the right upper lobe.", f"[{UNCONFIRMED}: consolidation in the right upper lobe]"]
+
+
+def test_all_absent_does_not_deny_nodules_in_every_lobe():
+    assert rul("RUL: No nodule, pleural effusion", "all")[2] == ["No nodule in the right upper lobe.", "No pleural effusion."]
+    assert rul("RUL: No nodule, left rib fracture", "all")[2] == ["No nodule in the right upper lobe.", "No left rib fracture."]
+
+
+def test_endobronchial_lesion_stays_in_its_lobe():
+    assert rul("RUL: No nodule, endobronchial lesion")[2][1] == f"[{UNCONFIRMED}: endobronchial lesion in the right upper lobe]"
+    assert rul("RUL: No nodule, endobronchial lesion", "first")[0] == ["endobronchial lesion"]
+
+
+def test_comment_after_an_unclear_finding_is_not_a_finding():
+    items, interp, texts = rul("RUL: No nodule, consolidation; suggestive of pneumonia")
+    assert items == [] and interp.parsed.other == () and "suggestive of pneumonia" in texts[1]
+
+
+def test_lobe_negative_does_not_look_like_a_heading():
+    from app.report_checks import check_report
+    text = report("RUL: No nodule, consolidation\nS/P LUL lobectomy")
+    assert not any("段落標題" in i.message for i in check_report(text))
