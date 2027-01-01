@@ -275,3 +275,68 @@ def test_only_the_first_of_three_is_surely_negative(line):
     assert clear == "No mediastinal mass." and "Thyroid nodule" in marked and "L1" in marked
     answered = interpret(line, {"negative:1": "first"})
     assert [n.text for n in answered.negatives] == [clear] and len(answered.parsed.other) == 2
+
+
+# ---------- code review 2027/01/01：待確認標記與肋膜規則的邊界 ----------
+
+def negative_texts(line, answers=None):
+    return [n.text for n in interpret(line, answers).negatives]
+
+
+def test_rib_fracture_is_not_cut_in_the_middle():
+    line = "No pleural effusion, pneumothorax or rib fracture"
+    assert negative_texts(line) == [line + "."] and positives(line) == []
+
+
+@pytest.mark.parametrize("line", ["Thickening of the mediastinal pleura", "Enhancing nodules along the right mediastinal pleura"])
+def test_mediastinal_pleura_alone_is_pleura(line):
+    assert positives(line) == [f"pleura: {line}"] and interpret(line).questions == ()
+
+
+def test_mediastinal_pleura_after_a_lung_finding_is_separate():
+    assert positives("RUL nodule, thickening of mediastinal pleura") == ["RUL: right upper lobe nodule", "pleura: thickening of mediastinal pleura"]
+
+
+@pytest.mark.parametrize("line, last", [("Pleural effusion and 2 nodules (-)", "No 2 nodules."),
+                                        ("Pleural effusion and interval progression of LAP not seen", "No interval progression of LAP.")])
+def test_last_finding_of_a_trailing_negation_is_never_dropped(line, last):
+    assert negative_texts(line) == [last, f"[{UNCONFIRMED}: Pleural effusion]"]
+    assert negative_texts(line, {"negative:1": "last"}) == [last]
+    assert positives(line, {"negative:1": "last"}) == ["pleura: Pleural effusion"]
+
+
+def test_three_findings_can_be_answered_only_the_last_is_present():
+    line = "No pleural effusion, pneumothorax and left rib fracture"
+    assert [v for v, _ in interpret(line).questions[0].choices] == ["all", "first", "last"]
+    assert negative_texts(line, {"negative:1": "last"}) == ["No pleural effusion or pneumothorax."]
+    assert positives(line, {"negative:1": "last"}) == ["chest_wall_bones: left rib fracture"]
+    assert [v for v, _ in interpret("No pneumothorax and left rib fracture").questions[0].choices] == ["all", "first"]
+
+
+@pytest.mark.parametrize("line", ["No RUL nodule or RLL consolidation", "No pleural effusion or left rib fracture"])
+def test_plain_or_is_printed_as_typed(line):
+    assert negative_texts(line) == [line + "."]
+
+
+def test_or_with_a_size_is_still_marked():
+    assert negative_texts("No pleural effusion or RUL mass 3 cm") == ["No pleural effusion.", f"[{UNCONFIRMED}: RUL mass 3 cm]"]
+
+
+@pytest.mark.parametrize("second", ["Pleura unremarkable", "Pleura thickening", "pleura, normal"])
+def test_complete_pleura_line_is_not_joined(second):
+    interp = interpret(f"Enlarged LNs, right mediastinal\n{second}")
+    assert interp.parsed.other[0] == "Enlarged lymph nodes, right mediastinal"
+
+
+def test_nodular_at_the_end_of_another_finding_is_still_split():
+    assert len(positives("Liver surface nodular Right pleural effusion")) == 2
+    assert len(positives("Right pleural effusion with nodular enhancing right pleural thickening")) == 1
+
+
+@pytest.mark.parametrize("line", ["No pleural effusion, unchanged", "No metastasis in bone, liver"])
+def test_comment_or_second_place_is_not_a_finding(line):
+    assert negative_texts(line) == [line + "."]
+
+
+def test_unknown_words_after_a_negative_are_still_marked():
+    assert negative_texts("No cardiomegaly, pigtail in place") == ["No cardiomegaly.", f"[{UNCONFIRMED}: pigtail in place]"]

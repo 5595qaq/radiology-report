@@ -57,9 +57,10 @@ _SECTIONS = [  # 依序比對；一行可屬多個部位
 # mediastinal pleura 是肋膜的一部分，不是縱隔或淋巴結；「mediastinal and pleural metastases」是兩個部位，不算
 _PLEURAL_SURFACE = r"(?:mediastinal|costal|diaphragmatic|visceral|parietal)"
 _MEDIASTINAL_PLEURA = re.compile(rf"\bmediastinal(?=(?:\s*(?:,|/|&|\band\b|\bor\b)\s*{_PLEURAL_SURFACE})*\s+pleura)", _I)
-# 換行斷在 mediastinal｜pleura 中間；「pleura: …」是另一項
+# 換行斷在 mediastinal｜pleura 中間；「pleura: …」「Pleura unremarkable」「Pleura thickening」是另一項
 _WRAPPED_PLEURA = re.compile(rf"\b{_PLEURAL_SURFACE}\s*$", _I)
-_PLEURA_FIRST = re.compile(r"\s*pleurae?\b(?!\s*[:：])", _I)
+_PLEURA_FIRST = re.compile(r"\s*pleurae?(?:\s*(?:[,;.，；。]|$)|\s+(?:and|or|with|suspicious|suggest\w*|consistent|compatible|likely|probably"
+                           r"|favou?r\w*|r/o|rule\s+out|in|at|of|on)\b)", _I)
 _NECK = re.compile(r"\bthyroid\w*", _I)                     # 沒有對應段落，直接放 Others，不必提醒
 
 _LUNG_SURGERY = re.compile(r"\bVATS\b|\bthoracotom\w*|\bwedge\s+resect\w*|\blobectom\w*|\bsegmentectom\w*|\bpneumonectom\w*", _I)
@@ -180,8 +181,11 @@ _NOT_AN_END = re.compile(r"\b(?:in|of|at|to|on|over|and|or|with|post|s/p|status|
                          r"|stable|new|multiple|mild|small|calcified|enlarged|subcentimeter|no)$", _I)
 
 
-# 停在 nodular（enhancing）：還在形容後面的名詞（nodular enhancing｜pleural thickening），不是一個發現的結尾
+# 停在 nodular（enhancing）：還在形容後面的名詞（nodular enhancing｜pleural thickening），不是一個發現的結尾。
+# 後面先寫左右側時，要有 enhancing 才算（Liver surface nodular｜Right pleural effusion 是兩個發現）
 _NODULAR_END = re.compile(r"\bnodular(?:\s+(?:and\s+)?(?:enhancing|irregular|smooth|diffuse|circumferential|multifocal|focal))*$", _I)
+_NODULAR_NOUN = re.compile(r"\s*(?:pleural|pericardial)\s+(?:thicken|lesion|mass|nodul|metasta|deposit|plaque)\w*", _I)
+_SIDE_FIRST = re.compile(r"\s*(?:right|left|rt\.?|lt\.?|bilateral|both)\s+", _I)
 
 
 # ---------- 結果 ----------
@@ -257,8 +261,15 @@ def _expand(text: str) -> str:
 
 
 def _sections(text: str) -> list[str]:
-    text = _MEDIASTINAL_PLEURA.sub(" ", text)
-    return [key for key, pattern in _SECTIONS if pattern.search(text)]
+    text, surfaces = _MEDIASTINAL_PLEURA.subn(" ", text)
+    return [key for key, pattern in _SECTIONS if pattern.search(text) or surfaces and key == PLEURA]
+
+
+def _modifies_next(left: str, right: str) -> bool:
+    m = _NODULAR_END.search(left)
+    if m and "enhancing" in m.group().lower():
+        right = _SIDE_FIRST.sub("", right, count=1)
+    return bool(m and _NODULAR_NOUN.match(right))
 
 
 def _wedge(text: str) -> re.Match | None:
@@ -319,7 +330,8 @@ def _split_findings(text: str) -> list[str]:
             out.append(cur)
             cur, i = nxt, end
             continue
-        if not sep.strip() and _NEGATIVE.match(cur) and _complete(cur) and _complete(nxt) and not _NOT_AN_END.search(cur):
+        own_level = _OWN_LEVEL.search(cur) and re.match(r"fractur|deformit", nxt, _I)    # rib｜fracture 是同一個詞
+        if not sep.strip() and not own_level and _NEGATIVE.match(cur) and _complete(cur) and _complete(nxt) and not _NOT_AN_END.search(cur):
             sep = _UNSURE                       # No rib fracture Thyroid nodule：看不出有還是沒有，當成逗號去問
         if not _complete(cur) or not _complete(nxt):
             nxt, end = parts[i + 1], i + 2
@@ -341,7 +353,7 @@ def _needs_more(text: str, following: str) -> bool:
 
 def _separate(left: str, sep: str, right: str) -> bool:
     """right 是不是另一個發現。sep 是中間的字：空字串（只有空白）、「,」「&」、and、but。"""
-    if _NOT_AN_END.search(left) or not sep and _NODULAR_END.search(left):
+    if _NOT_AN_END.search(left) or not sep and _modifies_next(left, right):
         return False
     if sep == "with":                           # S/P RUL lobectomy with left rib fracture；其他的 with 是在描述同一個發現
         after = _AFTER.search(left)
@@ -605,7 +617,7 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     found = _Extracted(set(), [])
 
     for n, raw in enumerate(lines, 1):
-        if n < len(lines) and _WRAPPED_PLEURA.search(raw) and _PLEURA_FIRST.match(lines[n]):
+        if n < len(lines) and _WRAPPED_PLEURA.search(raw) and _PLEURA_FIRST.match(lines[n]) and not _negative(lines[n]):
             raw, lines[n] = f"{raw.rstrip()} {lines[n].strip()}", ""    # 下一行留空，後面的行號不變
             notes.append(f"第 {n} 行和第 {n + 1} 行是同一句，已接在一起，請確認")
         if not raw.strip():
@@ -731,9 +743,12 @@ def _none_of(head: str, tail: str) -> str:
     return f"{head} or {tail}"
 
 
+def _where(text: str) -> tuple[str, ...]:
+    return tuple(_sections(text) or ([LUNGS] if _LUNG.search(text) and not _NECK.search(text) else []))
+
+
 def _unconfirmed(text: str) -> Negative:
-    sections = _sections(text) or ([LUNGS] if _LUNG.search(text) and not _NECK.search(text) else [])
-    return Negative(tuple(sections), f"[{UNCONFIRMED}: {' '.join(text.split()).strip(' ,.;')}]")
+    return Negative(_where(text), f"[{UNCONFIRMED}: {' '.join(text.split()).strip(' ,.;')}]")
 
 
 def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -> tuple[list[Negative], str]:
@@ -746,31 +761,42 @@ def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -
             q = Question(f"negative:{key}", "choice", "最後寫的「沒有」，是指前面全部，還是只有最後一個？", (n,),
                          (("all", "全部都沒有"), ("last", "只有最後一個沒有，前面的有")))
             value = _answer(questions, q, answers)
-            first, last = head[:cut.start()], _negative(segment[cut.end():])
+            first, own = head[:cut.start()], head[cut.end():]
+            last = _negative(segment[cut.end():]) or Negative(_where(own), tidy(f"No {own}"))    # 2 nodules (-)
             if value == "last":
-                return [last] if last else [], first
+                return [last], first
             if value is None:
                 notes.append(f"第 {n} 行最後寫的「沒有」看不出包含幾個發現，報告中以 [{UNCONFIRMED}: …] 標出，請回答上面的問題，或自行修改")
-                return [*([last] if last else []), _unconfirmed(first)], ""
+                return [last, _unconfirmed(first)], ""
             word = first if re.match(r"[A-Z][A-Z]", first) else first[:1].lower() + first[1:]
-            return [Negative(tuple(_sections(head)) or (LUNGS,), tidy(f"No {word} or {head[cut.end():]}"))], ""
+            return [Negative(tuple(_sections(head)) or (LUNGS,), tidy(f"No {word} or {own}"))], ""
     joint = _doubtful(segment)
     if joint:
         head, tail = segment[:joint.start()], segment[joint.end():]
+        whole_head, last = head, tail
+        plain_or = joint.group().strip(" ,").lower() == "or" and not _SIZE.search(tail)    # No A or left B：英文就是都沒有
         if not re.search(r"\b(?:and|or|nor)\b", head, _I):    # No A, B and C of L1：B 也看不出來，從 A 後面就分開
             early = next((j for j in re.finditer(r"\s*,\s*", head)
                           if _names_something(head[:j.start()]) and _names_something(head[j.end():])), None)
             if early:
                 head, tail = segment[:early.start()], segment[early.end():]
-        q = Question(f"negative:{key}", "choice", "No 後面接的其他發現，也是「沒有」嗎？", (n,),
-                     (("all", "都沒有"), ("first", "只有第一個沒有，後面的有")))
+        choices = [("all", "都沒有"), ("first", "只有第一個沒有，後面的有")]
+        if head != whole_head:
+            choices.append(("last", "只有最後一個有，前面的都沒有"))
+        q = Question(f"negative:{key}", "choice", "No 後面接的其他發現，也是「沒有」嗎？", (n,), tuple(choices))
         value = _answer(questions, q, answers)
-        first = _negative(head)
+        first = _negative(head) or Negative(_where(head), tidy(head))
         if value == "first":
-            return [first] if first else [], tail.strip()
+            return [first], tail.strip()
+        if value == "last":
+            text = _none_of(head, whole_head[early.end():])
+            return [_negative(text) or Negative(_where(text), tidy(text))], last.strip()
+        if value is None and plain_or:
+            notes.append(f"第 {n} 行 No 後面用 or 接了其他發現，當成都沒有、照原文印出，請確認")
+            return [_negative(segment) or Negative(_where(segment), tidy(segment))], ""
         if value is None:
             notes.append(f"第 {n} 行 No 後面接的其他發現，看不出是有還是沒有，報告中以 [{UNCONFIRMED}: …] 標出，請回答上面的問題，或自行修改")
-            return [first or Negative(tuple(_sections(head)) or (LUNGS,), tidy(head)), _unconfirmed(tail)], ""
+            return [first, _unconfirmed(tail)], ""
         segment = _none_of(head, tail.strip())
     negative = _negative(segment)
     return ([negative], "") if negative else ([], segment)
@@ -784,7 +810,7 @@ def _doubtful(segment: str) -> re.Match | None:
         return re.search(_UNSURE, segment)
     for m in re.finditer(r"\s*,?\s+(?:and|or|with)\s+|\s*,\s*", segment, _I):
         head, tail = segment[:m.start()], segment[m.end():]
-        if not _names_something(head) or not _names_something(tail) or _NEGATIVE.match(tail):
+        if not _names_something(head) or not _names_something(tail) or _NEGATIVE.match(tail) or _ONLY_COMMENT.fullmatch(tail):
             continue
         # 後面自己寫了部位或大小：很可能是另一個「有」的發現
         word = m.group().strip(" ,").lower()
@@ -798,6 +824,9 @@ def _doubtful(segment: str) -> re.Match | None:
     return None
 
 
+# 逗號後面只是說明或另一個部位，不是另一個發現：No pleural effusion, unchanged；No metastasis in bone, liver
+_COMMENT = r"(?:stable|unchanged|no\s+(?:interval\s+)?change|as\s+before|lungs?|bones?|liver|spleen|adrenals?|kidneys?|brain|pleura|mediastinum|chest\s+wall)"
+_ONLY_COMMENT = re.compile(rf"\s*{_COMMENT}(?:(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?{_COMMENT})*[\s.]*", _I)
 _DESCRIBING = re.compile(r"\s*(?:\w+\s+)?(?:calcifi\w*|cavit\w*|enlarg\w*|thicken\w*|fibro\w*)", _I)    # No nodule with calcification
 _DEGREE = re.compile(r"^\s*(?:(?:an?|small|tiny|minimal|mild|moderate|severe|large|trace|subtle|few|multiple|new|old|acute|chronic)\s+)*", _I)
 # 部位與形容詞；去掉之後還有字，才是有寫是什麼發現
