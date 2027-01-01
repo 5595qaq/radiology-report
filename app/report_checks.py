@@ -31,6 +31,7 @@ import yaml
 from app.anatomy import allowed_sides, find_lobes, find_sides, invalid_lobe_abbreviations, side_of
 from app.checks import MAX_CHARS, char_count
 from app.keywords import CHECKS_PATH
+from app.loose import UNCONFIRMED
 from app.lung_form import TEMPLATE_LINES, form_tnm
 from app.revision import parse_form
 
@@ -423,6 +424,11 @@ def _check_form(text: str, report: _Report) -> list[Issue]:
 
 # ---------- F7 ----------
 
+def _check_unconfirmed(report: _Report) -> list[Issue]:
+    return [Issue("consistency", "這一行還有「有或沒有」待確認的標記，請改成確定的寫法", i + 1)
+            for i, line in enumerate(report.lines) if f"[{UNCONFIRMED}" in line]
+
+
 def _check_spelling(report: _Report) -> list[Issue]:
     issues = []
     for i, line in enumerate(report.lines):
@@ -471,6 +477,7 @@ def check_report(text: str, today: date | None = None) -> list[Issue]:
     if report.form_start is not None:
         issues += _check_form(text, report)
     issues += _check_lobe_abbreviations(report)
+    issues += _check_unconfirmed(report)
     issues += _check_spelling(report)
     issues += _check_dates(report, today or date.today())
     if char_count(text) > MAX_CHARS:

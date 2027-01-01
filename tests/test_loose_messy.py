@@ -5,10 +5,11 @@
 """
 
 import random
+import re
 
 import pytest
 
-from app.loose import interpret
+from app.loose import UNCONFIRMED, interpret
 from app.sentences import assemble, plan_sentences
 
 # ---------- 同一份內容的各種寫法 ----------
@@ -118,8 +119,10 @@ def test_date_without_a_purpose_is_not_printed_silently():
 def test_unclear_negative_is_asked(text):
     interp = interpret(text)
     assert [q.id for q in interp.questions] == ["negative:1"] and interp.parsed.other == ()
-    words = [n.text for n in interp.negatives][0].replace(",", "").lower()
-    assert words == text.replace(",", "").lower() + "."           # 沒回答時照原文印，不拆字、不掉字
+    clear, unconfirmed = [n.text for n in interp.negatives]       # 沒回答時：確定沒有的照印，其餘標出待確認，不掉字
+    assert clear.startswith("No ") and unconfirmed.startswith(f"[{UNCONFIRMED}: ")
+    words = f"{clear} {unconfirmed}".replace(f"[{UNCONFIRMED}: ", "").lower()
+    assert set(re.findall(r"\w+", text.lower())) - {"and"} <= set(re.findall(r"\w+", words))
     answered = interpret(text, {"negative:1": "first"})
     assert answered.parsed.other and len(answered.negatives) == 1
 
@@ -174,8 +177,11 @@ def problems(items, separators, prefix, comparison, follow_up, lower):
     out = []
     for finding, kind, where, word in items:
         finding = finding.lower()
-        # No A, B（提問）與 No A and B（英文就是都沒有）照原文印在同一句
-        if any(finding in t and (", " in t or " and " in t) for _, t in negatives) and ("negative" in asked or " and " in separators):
+        # No A, B 看不出 B 有沒有：要提問，而且印在待確認標記裡，不可混在「No …」的句子
+        if "negative" in asked and any(finding in t and t.startswith(f"[{UNCONFIRMED}: ".lower()) for _, t in negatives):
+            continue
+        # No A and B：英文就是都沒有，照原文印在同一句
+        if " and " in separators and any(finding in t and " and " in t for _, t in negatives):
             continue
         places_ = [w for w, t in found if word in t and f"no {word}" not in t]
         if kind == "N":

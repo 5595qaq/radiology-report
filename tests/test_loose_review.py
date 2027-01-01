@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from app.loose import interpret
+from app.loose import UNCONFIRMED, interpret
 from test_loose import draft, section
 
 
@@ -188,3 +188,90 @@ def test_common_normal_lines_are_not_findings(line, title):
 @pytest.mark.parametrize("line", ["Bones not intact", "Lymph nodes enlarged", "Thyroid nodule", "Sternal wires intact"])
 def test_similar_lines_stay_findings(line):
     assert len(positives(line)) == 1
+
+
+# ---------- 肋膜增厚：不可從形容詞後面切斷、換行要接回來、mediastinal pleura 不是淋巴結 ----------
+
+PLEURAL = "Right pleural effusion with multifocal nodular enhancing pleural thickening involving costal and mediastinal"
+PLEURAL_REST = "pleura, suspicious for pleural metastases or mesothelioma"
+
+
+@pytest.mark.parametrize("text", [f"{PLEURAL} {PLEURAL_REST}", f"{PLEURAL}\n{PLEURAL_REST};", f"{PLEURAL}\r\n  {PLEURAL_REST}"])
+def test_pleural_thickening_stays_one_finding(text):
+    assert positives(text) == [f"pleura: {PLEURAL} {PLEURAL_REST}"]
+
+
+def test_wrapped_pleura_line_is_noted_and_later_lines_keep_their_numbers():
+    interp = interpret(f"{PLEURAL}\n{PLEURAL_REST}\nRt lung nodule")
+    assert any("第 1 行和第 2 行" in n for n in interp.notes)
+    assert [q.id for q in interp.questions] == ["lobe:3-0"]
+
+
+def test_wrapped_negative_is_not_left_as_a_finding():
+    assert positives("No thickening of costal and mediastinal\npleura") == []
+
+
+@pytest.mark.parametrize("text", ["Enlarged mediastinal LNs\npleura: effusion", "Mass, mediastinal\npleural effusion",
+                                  "Mass, mediastinal\nRt pleural effusion"])
+def test_a_new_finding_on_the_next_line_is_not_joined(text):
+    assert len(positives(text)) == 2
+
+
+@pytest.mark.parametrize("line, sections", [
+    ("Pleural thickening involving mediastinal pleura", ["pleura"]),
+    ("Pleural thickening involving mediastinal and costal pleura", ["pleura"]),
+    ("Mediastinal pleural thickening", ["pleura"]),
+    ("Enlarged mediastinal LNs", ["lymph_nodes"]),
+    ("Mediastinal and pleural metastases", ["lymph_nodes"]),
+    ("Pleural effusion, enlarged mediastinal LNs", ["pleura", "lymph_nodes"]),
+])
+def test_mediastinal_pleura_is_not_a_lymph_node(line, sections):
+    assert [p.split(":")[0] for p in positives(line)] == sections
+
+
+@pytest.mark.parametrize("line", ["RUL nodule Pleural effusion", "rul nodule pleural effusion", "Right pleural effusion Left rib fracture"])
+def test_findings_without_punctuation_are_still_split(line):
+    assert len(positives(line)) == 2
+
+
+# ---------- 「No A B」看不出 B 有沒有：不可印成像是「沒有」 ----------
+
+PLAQUES = "no Cardiomegaly atherosclerotic plaues  in coronary artery."
+
+
+@pytest.mark.parametrize("answers", [{}, {"negative:1": "skip"}])
+def test_unanswered_negative_is_marked_in_the_report(answers):
+    assert section(report(PLAQUES.replace("no ", "No "), {k.replace(":1", ":3"): v for k, v in answers.items()}), "Heart and Great Vessels") == [
+        "No Cardiomegaly.", f"[{UNCONFIRMED}: atherosclerotic plaques in coronary artery]"]
+
+
+@pytest.mark.parametrize("line, expected", [
+    (PLAQUES, "No Cardiomegaly or atherosclerotic plaques in coronary artery."),
+    ("No pleural effusion, compression fracture", "No pleural effusion or compression fracture."),
+    ("No rib fracture Thyroid nodule and hepatic cyst", "No rib fracture, thyroid nodule or hepatic cyst."),
+    ("No pneumothorax and left rib fracture", "No pneumothorax or left rib fracture."),
+    ("Pleural effusion and mediastinal LAP (-)", "No pleural effusion or mediastinal LAP."),
+])
+def test_answer_all_is_written_without_ambiguity(line, expected):
+    interp = interpret(line, {"negative:1": "all"})
+    assert [n.text for n in interp.negatives] == [expected] and interp.parsed.other == ()
+
+
+def test_unanswered_trailing_negation_is_marked():
+    assert [n.text for n in interpret("Pleural effusion and mediastinal LAP (-)").negatives] == [
+        "No mediastinal LAP.", f"[{UNCONFIRMED}: Pleural effusion]"]
+
+
+def test_unconfirmed_part_goes_to_its_own_section():
+    text = report("No pleural effusion, compression fracture")
+    assert section(text, "Pleura") == ["No pleural effusion."]
+    assert section(text, "Chest Wall and Bones") == [f"[{UNCONFIRMED}: compression fracture]"]
+
+
+@pytest.mark.parametrize("line", ["No mediastinal mass, Thyroid nodule and Compression fracture of L1",
+                                  "No mediastinal mass, Thyroid nodule Compression fracture of L1"])
+def test_only_the_first_of_three_is_surely_negative(line):
+    clear, marked = [n.text for n in interpret(line).negatives]
+    assert clear == "No mediastinal mass." and "Thyroid nodule" in marked and "L1" in marked
+    answered = interpret(line, {"negative:1": "first"})
+    assert [n.text for n in answered.negatives] == [clear] and len(answered.parsed.other) == 2
