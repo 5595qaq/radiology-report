@@ -673,7 +673,7 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         negatives += found_negatives
         if rest:
             positives.append((n, key, rest))
-    for n, lobes, text in found.marked:         # RUL: No nodule, consolidation：整句原文標出，不拆開、不改寫
+    for n, lobes, text in found.marked:         # RUL: No nodule, consolidation：整行原文標出
         negatives.append(Negative((LUNGS,), f"[{UNCONFIRMED}: {lobes}: {text}]"))
         notes.append(f"第 {n} 行肺葉後面的「沒有」看不出包含幾個發現，報告中以 [{UNCONFIRMED}: …] 標出，請把有和沒有的發現分行寫，或自行修改")
     positives = _join_lines(positives, answers, questions, notes)
@@ -698,16 +698,6 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes))
 
 
-def _is_comment(text: str) -> bool:
-    """5 mm、stable、suggestive of pneumonia：描述前一個發現，不是另一個發現。"""
-    return bool(_INTERPRETING.match(text) or not _has_finding(text) and not _located(text))
-
-
-def _elsewhere_than_lobe(text: str) -> bool:
-    """自己寫了其他部位（left rib fracture、RLL nodule）；氣道可以屬於肺葉（endobronchial lesion）。"""
-    return bool(_lobes(text) or _side(text) or _NECK.search(text) or set(_sections(text)) - {LUNGS, AIRWAYS})
-
-
 def _is_unclear(text: str) -> bool:
     """看不出「沒有」包含幾個發現；No A or left B 英文就是都沒有（B 寫了大小時除外）。"""
     if trailing := _trailing_cut(text):         # nodule and consolidation (-)；mass 3 cm, LAP (-) 的 mass 確定有
@@ -717,25 +707,10 @@ def _is_unclear(text: str) -> bool:
     return bool(joint) and not (joint.group().strip(" ,").lower() == "or" and not _SIZE.search(text[joint.end():]))
 
 
-def _lobe_pieces(key: str, text: str) -> list[tuple[str, str]]:
-    """肺葉後面有看不出的寫法時逐句分開：marked 整句標出、own 這個肺葉的、elsewhere 自己寫了其他部位的。"""
-    out: list[tuple[str, str]] = []
-    for sentence in (x.strip(" ,") for x in _sentences(text)):
-        if not sentence:
-            continue
-        if out and _is_comment(sentence):
-            out[-1] = (f"{out[-1][0]}, {sentence}", out[-1][1])
-            continue
-        if _NEGATIVE.match(sentence):
-            pieces = _split_findings(sentence)
-        elif _is_unclear(sentence):
-            pieces = [sentence]
-        else:
-            first, *rest = _split_findings(f"{key} {sentence}")
-            out.append((first[len(key):].strip(" ,"), "own"))
-            pieces = rest
-        out += [(x, "marked" if _is_unclear(x) else "elsewhere" if _elsewhere_than_lobe(x) else "own") for x in pieces]
-    return [(t, kind) for t, kind in out if t]
+def _unclear_in_lobe(value: str) -> bool:
+    """No nodule, GGO 5 mm 拆開後看得出 GGO 確定有，不算。"""
+    return any(_is_unclear(piece) for sentence in _sentences(value)
+               for piece in (_split_findings(sentence) if _NEGATIVE.match(sentence) else [sentence]))
 
 
 def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
@@ -744,39 +719,25 @@ def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
     if m and _is_keyed(m.group(1), part[m.end():]):
         key, value = m.group(1), part[m.end():].strip()
         if key.lower() == "other":              # 看不出有還是沒有：和直接寫發現一樣處理
-            return (None, _extract(n, value, found)) if _unclear_scope(value) else (part, "")
+            return (None, _extract(n, _COMMENT_AFTER.sub(", ", value), found)) if _unclear_scope(value) else (part, "")
         if key.lower() == "rec":
             return (part, "") if found.rec is None else (None, value)
         value = _extract(n, value, found, keyed=True)
         if not _lobes(key):
             return f"{key}: {value}", ""
+        # RUL: No nodule, consolidation：有一句看不出就整行原文標出，不猜哪些屬於這個肺葉。肺葉打錯時照舊回報錯誤
+        if _unclear_in_lobe(value) and not parse_keywords(f"{key}: x").errors:
+            found.marked.append((n, "/".join(_FULL_LOBES[a].title() for a in _lobes(key)), value))
+            return None, ""
         # LUL: GGO 4 mm, stable Bilateral bronchiectasis：後面接的是別的發現。分號後面沒有自己部位的仍屬於這個肺葉
-        own, others, marked = [], [], []
-        last: list[str] | None = None                     # 有看不出的寫法之後，最後一個發現放在哪裡
-        valid = not parse_keywords(f"{key}: x").errors    # 肺葉打錯時照舊回報錯誤
+        own, others = [], []
         for i, chunk in enumerate(re.split(r"\s*;\s*", value)):
-            if last and _is_comment(chunk):               # 說明跟著它描述的發現，不單獨成為一個發現
-                last[-1] += f", {chunk}"
-                continue
-            if valid and _unclear_scope(chunk) and not (i and _lobes(chunk)):
-                for text, kind in _lobe_pieces(key, chunk):
-                    last = {"own": own, "elsewhere": others, "marked": marked}[kind]
-                    last.append(text)
-                continue
             if i and (_INTERPRETING.match(chunk) or not _located(chunk) and not _negative(chunk)):
                 own.append(chunk)
                 continue
             first, *rest = _split_findings(chunk if i else f"{key} {chunk}") or [""]
             own += [] if i else [first[len(key):].strip(" ,;")]
             others += ([first] if i else []) + rest
-            if last is not None:
-                last = others if i or rest else own
-        if last is not None:                              # 有的寫在前面：GGO 5 mm, No nodule 不會看錯
-            own.sort(key=lambda x: bool(_NEGATIVE.match(x)))
-        lobes = "/".join(_FULL_LOBES[a].title() for a in _lobes(key))
-        found.marked += [(n, lobes, text) for text in marked]
-        if not any(own) and (marked or others and last is not None):
-            return None, "; ".join(others)
         return f"{key}: {'; '.join(c for c in own if c)}", "; ".join(others)
     return None, _extract(n, part, found)
 
@@ -893,7 +854,8 @@ def _doubtful(segment: str) -> re.Match | None:
         head, tail = segment[:m.start()], segment[m.end():]
         if not _names_something(head) or not _names_something(tail) or _NEGATIVE.match(tail) or _ONLY_COMMENT.fullmatch(tail):
             continue
-        if _ONLY_ORGAN.fullmatch(_NEGATIVE.sub("", head, count=1)):    # No liver, bone metastases：liver 不是一個發現
+        # No liver, bone metastases：liver 不是一個發現，而且後面緊接另一個器官；No bone, 5 mm RUL nodule 照問
+        if _ONLY_ORGAN.fullmatch(_NEGATIVE.sub("", head, count=1)) and _ORGAN_FIRST.match(tail) and not (_PLACE_WORD.search(tail) or _SIZE.search(tail) or _LEVEL.search(tail)):
             continue
         # 後面自己寫了部位或大小：很可能是另一個「有」的發現
         word = m.group().strip(" ,").lower()
@@ -909,7 +871,11 @@ def _doubtful(segment: str) -> re.Match | None:
 
 # 逗號後面只是說明或另一個部位，不是另一個發現：No pleural effusion, unchanged；No metastasis in bone, liver
 _COMMENT = r"(?:stable|unchanged|no\s+(?:interval\s+)?change|as\s+before|lungs?|bones?|liver|spleen|adrenals?|kidneys?|brain|pleura|mediastinum|chest\s+wall)"
-_ONLY_ORGAN = re.compile(rf"\s*(?:{_COMMENT}|hepatic|renal|splenic|adrenal|osseous|bony)\s*", _I)
+_ORGAN_NAME = rf"(?:{_COMMENT}|hepatic|renal|splenic|adrenal|osseous|bony)"
+_ONLY_ORGAN = re.compile(rf"\s*{_ORGAN_NAME}\s*", _I)
+_ORGAN_FIRST = re.compile(rf"\s*{_ORGAN_NAME}\b", _I)
+# 分號後面只有大小或 stable：接回前一個發現（前面是 (-) 時不接，否則認不出是「沒有」）
+_COMMENT_AFTER = re.compile(r"(?<![)\s])\s*;\s*(?=(?:stable|unchanged|[0-9.]+\s*(?:mm|cm))\s*(?:[;.]|$))", _I)
 _ONLY_COMMENT = re.compile(rf"\s*{_COMMENT}(?:(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?{_COMMENT})*[\s.]*", _I)
 _DESCRIBING = re.compile(r"\s*(?:\w+\s+)?(?:calcifi\w*|cavit\w*|enlarg\w*|thicken\w*|fibro\w*)", _I)    # No nodule with calcification
 _DEGREE = re.compile(r"^\s*(?:(?:an?|small|tiny|minimal|mild|moderate|severe|large|trace|subtle|few|multiple|new|old|acute|chronic)\s+)*", _I)

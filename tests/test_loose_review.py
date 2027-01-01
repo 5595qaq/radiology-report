@@ -408,26 +408,29 @@ def mark(text, lobe="Right Upper Lobe"):
     ("RUL: No nodule, pleural effusion", {}, [], [mark("No nodule, pleural effusion")]),
     ("RUL: No nodule, consolidation, LAP", {}, [], [mark("No nodule, consolidation, LAP")]),
     ("RUL: without nodule, consolidation", {}, [], [mark("without nodule, consolidation")]),
-    # 說明跟著它描述的發現
-    ("RUL: No nodule, consolidation; suggestive of pneumonia", {}, [], [mark("No nodule, consolidation, suggestive of pneumonia")]),
-    ("RUL: nodule and consolidation (-); stable", {}, [], [mark("nodule and consolidation (-), stable")]),
-    ("RUL: No nodule, consolidation; r/o TB; GGO 5 mm", {"RUL": ["GGO 5 mm"]}, [], [mark("No nodule, consolidation, r/o TB")]),
-    # 確定有的照舊
-    ("RUL: nodule 5 mm; No cavity, consolidation", {"RUL": ["nodule 5 mm"]}, [], [mark("No cavity, consolidation")]),
-    ("RUL: GGO 4 mm. No nodule, consolidation", {"RUL": ["GGO 4 mm"]}, [], [mark("No nodule, consolidation")]),
-    ("RUL: No nodule, consolidation. GGO 5 mm", {"RUL": ["GGO 5 mm"]}, [], [mark("No nodule, consolidation")]),
-    ("RUL: No nodule, GGO 5 mm", {"RUL": ["GGO 5 mm", "No nodule"]}, [], []),
+    # 同一行的其他內容一起標出，不猜哪些確定有
+    ("RUL: No nodule, consolidation; suggestive of pneumonia", {}, [], [mark("No nodule, consolidation; suggestive of pneumonia")]),
+    ("RUL: No nodule, consolidation; mucus plugging", {}, [], [mark("No nodule, consolidation; mucus plugging")]),
+    ("RUL: GGO 4 mm. No nodule, consolidation", {}, [], [mark("GGO 4 mm. No nodule, consolidation")]),
+    ("RUL: No nodule, consolidation. RLL nodule 8 mm", {}, [], [mark("No nodule, consolidation. RLL nodule 8 mm")]),
+    # 寫得清楚的照舊
     ("RUL: mass 3 cm, LAP (-)", {"RUL": ["mass 3 cm"]}, [], ["No LAP."]),
-    ("RUL: No pleural effusion, T8 compression fracture", {}, ["T8 compression fracture"], ["No pleural effusion."]),
+    ("RUL: mass 3 cm, LAP (-); stable", {"RUL": ["mass 3 cm", "stable"]}, [], ["No LAP."]),
 ])
-def test_unclear_lobe_text_is_marked_and_definite_findings_are_kept(line, found, other, texts):
-    assert lobe_line(line) == (found, other, texts)
+def test_unclear_lobe_line_is_marked_as_typed(line, found, other, texts):
+    found_, other_, texts_ = lobe_line(line)
+    assert (found_, other_, texts_) == (found, other, texts)
 
 
-@pytest.mark.parametrize("sep", [", ", "; "])
-def test_definite_finding_in_another_lobe_keeps_its_lobe_and_size(sep):
-    found, _, texts = lobe_line(f"RUL: No nodule, consolidation{sep}LLL GGO; 5 mm")
-    assert list(found) == ["LLL"] and "5 mm" in " ".join(found["LLL"]) and texts == [mark("No nodule, consolidation")]
+@pytest.mark.parametrize("line", ["No bone, 5 mm RUL nodule", "No pleura, RUL nodule", "No renal, left adrenal mass", "No liver, left rib fracture"])
+def test_organ_before_a_located_finding_is_still_asked(line):
+    interp = interpret(line)
+    assert interp.parsed.findings or interp.parsed.other or [q.id for q in interp.questions] == ["negative:1"]
+
+
+def test_comment_on_an_unclear_other_line_stays_with_its_finding():
+    interp = interpret("other: No pleural effusion, left rib fracture; stable")
+    assert interp.parsed.other == () and interp.negatives[1].text == f"[{UNCONFIRMED}: left rib fracture, stable]"
 
 
 def test_marked_lobe_text_in_the_report():
