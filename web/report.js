@@ -290,6 +290,22 @@
   }
 
   function onKeywordsInput() {
+    if (checklistKeywords !== null && checklistKeywords !== el("keywords").value) {
+      checklistKeywords = null;
+      ++prefillSeq;
+      prefilling = false;
+      forgetReviews();
+      if (mode !== "revise") {
+        const current = readForm();
+        const keep = {};
+        for (const group of manualGroups) keep[group] = current[group];
+        if (manualGroups.has("size")) keep.size_cm = current.size_cm;
+        if (manualGroups.has("location")) keep.location_other = current.location_other;
+        fillForm(keep);
+        schedule();
+      }
+      showNotes([{ text: "輸入已修改，請重新產生勾選表", filled: false }]);
+    }
     renderFields();
     syncHelp();
     updateCopy();
@@ -401,6 +417,7 @@
     if (el("generate").disabled && !answered) return;   // 送出中（含 Ctrl+Enter）不重複送出，避免佔用共用的 LLM 佇列
     const keywords = el("keywords").value;
     if (edited && !window.confirm("報告已修改過，重新產生會取代目前的報告，確定嗎？")) return;
+    checklistKeywords = null;
     const seq = ++draftSeq;
     if (!answered && isNextReport(keywords)) forgetAnswers();
     if (!answered) {                     // 勾選已複製過：換下一份，不沿用上一位病人手動改的勾選
@@ -469,11 +486,42 @@
   // ---------- 自動勾選肺癌勾選表 ----------
 
   // 依輸入的發現更新「肺癌勾選表」分頁的勾選（規則在後端 app/prefill.py），再組合報告
+  let checklistKeywords = null;
+
+  async function generateChecklist() {
+    const text = el("keywords").value;
+    if (el("generate").disabled || prefilling) return;
+    if (!document.querySelector('input[name="t"]')) {
+      showList("keyword-errors", ["肺癌勾選表尚未載入，請稍後再試"]);
+      return;
+    }
+    if (!text.trim() || mode === "revise" || keywordsChanged()) {
+      showList("keyword-errors", [mode === "revise" ? "請先切回新勾選表" :
+        keywordsChanged() ? "已有其他草稿，請先全部清除或重新產生草稿" : "請輸入發現，一行一項"]);
+      return;
+    }
+    if (manualGroups.size && !window.confirm("將保留手動修改。請確認是同一位病人，換病人請先全部清除。繼續嗎？")) return;
+    if (!draft) {
+      forgetReviews();
+      checklistKeywords = text;
+    }
+    showList("keyword-errors", []);
+    el("attach-lung-form").checked = true;
+    const button = el("generate-checklist");
+    button.disabled = true;
+    try {
+      await prefillAndCompose();
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function prefillAndCompose() {
+    const source = draft ? draft.keywords : checklistKeywords;
     const seq = ++prefillSeq;
     prefilling = false;
     showNotes([]);
-    if (!draft || !el("attach-lung-form").checked || mode === "revise") {
+    if (source === null || !el("attach-lung-form").checked || mode === "revise") {
       showReview([]);
       compose();
       return;
@@ -481,7 +529,7 @@
     prefilling = true;
     composeOk = false;                   // 用新的勾選重新組合之前不能複製
     updateCopy();
-    const data = await request("/api/lung-form/prefill", { text: draft.keywords, answers, reviews });
+    const data = await request("/api/lung-form/prefill", { text: source, answers: draft ? answers : {}, reviews });
     if (seq !== prefillSeq) return;
     prefilling = false;
     if (mode === "revise" || !el("attach-lung-form").checked) return;   // 切換時已另外重新組合
@@ -517,7 +565,7 @@
 
   // 改了大小或部位：取消依舊內容自動勾的分期（醫師手動勾的保留）
   function dropAutoStage(group) {
-    if (!el("attach-lung-form").checked || !draft) return;
+    if (!el("attach-lung-form").checked || (!draft && checklistKeywords === null)) return;
     const affected = { size: ["t"], location: ["t", "n", "m"] }[group] || [];
     const boxes = affected.filter((g) => !manualGroups.has(g))
       .flatMap((g) => [...document.querySelectorAll(`input[name="${g}"]:checked`)]);
@@ -764,6 +812,7 @@
 
   function clearAll() {
     if (edited && !window.confirm("報告已修改過，全部清除後無法復原，確定嗎？")) return;
+    checklistKeywords = null;
     ++draftSeq;
     clearTimeout(pollTimer);
     draft = null;
@@ -856,7 +905,13 @@
     el("copy").addEventListener("click", markFormCopied);     // 勾選表分頁自己的複製
     document.addEventListener("original-loaded", forgetManual);   // 讀入成功才算，失敗時勾選沒變   // 勾選換成原勾選表的內容
     el("mode-revise").addEventListener("click", () => { showReview([]); recomposeForm(); });
-    el("clear").addEventListener("click", () => { forgetManual(); forgetReviews(); showNotes([]); recomposeForm(); });
+    el("clear").addEventListener("click", () => { checklistKeywords = null; ++prefillSeq; prefilling = false; forgetManual(); forgetReviews(); showNotes([]); recomposeForm(); });
+    const checklist = document.createElement("button");
+    checklist.type = "button";
+    checklist.id = "generate-checklist";
+    checklist.textContent = "依關鍵字產生肺癌勾選表";
+    checklist.addEventListener("click", generateChecklist);
+    el("goto-lung").before(checklist);
     el("goto-lung").addEventListener("click", () => showApp("lung"));
     el("generate").addEventListener("click", () => generate());
     el("clear-report").addEventListener("click", clearAll);
