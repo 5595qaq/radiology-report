@@ -390,3 +390,13 @@ def test_api_review():
     data = client.post("/api/lung-form/prefill", json={**body, "reviews": {item["id"]: "unrelated"}}).json()
     assert data["form"]["t"] == ["T2a"] and data["unclear"][0]["value"] == "unrelated"
     assert client.post("/api/lung-form/prefill", json={**body, "reviews": {item["id"]: "maybe"}}).status_code == 422
+
+
+@pytest.mark.parametrize("line", ["RLL: No consolidation, nodule", "other: No pleural effusion, bone metastasis", "No pleural effusion, bone metastasis"])
+def test_unconfirmed_finding_that_may_change_the_stage_leaves_tnm_blank(line):
+    form = prefill(f"LLL: lung cancer 3 cm\n{line}").form
+    assert form["t"] == form["n"] == form["m"] == [] and form["location"] == ["LLL"]
+
+
+def test_unconfirmed_plaques_do_not_block_t():
+    assert prefill("LLL: lung cancer 3 cm\nother: No cardiomegaly, atherosclerotic plaques").form["t"] == ["T1c"]

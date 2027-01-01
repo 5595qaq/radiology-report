@@ -15,7 +15,7 @@ from typing import Literal
 
 from app.anatomy import find_lobes, find_sides, side_of
 from app.keywords import Size
-from app.loose import LUNGS, Interpretation, interpret
+from app.loose import LUNGS, UNCONFIRMED, Interpretation, interpret
 from app.lung_form import t_by_size
 
 _I = re.IGNORECASE
@@ -497,7 +497,8 @@ def prefill(text: str, answers: dict[str, str] | None = None, reviews: dict[str,
         spread = _spread(units)
     # 「No A, B」看不出 B 有沒有、還沒回答時，否定句都不採用
     pending = any(q.id.startswith("negative:") and q.value in (None, "skip") for q in interp.questions)
-    negatives = [] if pending else [t for n in interp.negatives for t in _split_negative(n.text)]
+    unconfirmed = [n.text for n in interp.negatives if UNCONFIRMED in n.text]
+    negatives = [] if pending or unconfirmed else [t for n in interp.negatives for t in _split_negative(n.text)]
 
     notes = [Note("modality", True, "Imaging Modality：CT")]
     form["modality"] = ["CT"]                    # 本系統只做胸部 CT
@@ -519,4 +520,8 @@ def prefill(text: str, answers: dict[str, str] | None = None, reviews: dict[str,
     form["t"], t_note = _t(primary, size, units, lesions, spread)
     form["n"], n_note = _n(primary, units, spread, negatives)
     form["m"], m_note = _m(primary, units, spread, negatives, effusion)
+    if any(p.search(t) for t in unconfirmed for p in (_LESION, _STAGING, _EFFUSION, _ATELECTASIS)):
+        why = "有發現看不出是有還是沒有，可能影響分期，請先確認，或自行勾選"
+        form["t"], form["n"], form["m"] = [], [], []
+        t_note, n_note, m_note = (Note(k, False, f"{k.upper()}：{why}") for k in "tnm")
     return Prefill(form, (*notes, t_note, n_note, m_note), unclear=unclear)
