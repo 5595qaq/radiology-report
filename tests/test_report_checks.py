@@ -480,3 +480,9 @@ def test_impression_line_in_clinical_information_is_not_the_impression():
 def test_doctors_own_normal_wording(normal, abnormal, flagged):
     text = _report(f"Section:\r\n{normal}\r\n\r\nOthers:\r\n{abnormal}")
     assert any("正常句" in i.message for i in check_report(text)) == flagged
+
+
+def test_unconfirmed_marker_left_in_the_report():
+    text = "Findings:\nNo cardiomegaly.\n[CONFIRM PRESENT OR ABSENT: atherosclerotic plaques in coronary artery]\n\nImpression:\n"
+    assert [i.line for i in check_report(text) if "待確認" in i.message] == [3]
+    assert not any("待確認" in i.message for i in check_report("Findings:\nNo cardiomegaly.\n\nImpression:\n"))
