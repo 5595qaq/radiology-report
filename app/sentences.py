@@ -275,6 +275,9 @@ _FINDING_TERMS = [
     ("infection", r"\binfect\w*|\bpneumonia\w*|\btubercul\w*|\bTB\b"),
     ("inflammation", r"\binflam\w*"),
     ("fracture", r"\bfractur\w*"),
+    # pin tail 可能是 pigtail 的筆誤，但不能由 LLM 決定：兩者分開，改寫或漏掉都會標示
+    ("pin tail", r"\bpin[\s-]*tails?\b"),
+    ("drain", r"\bpig[\s-]*tails?\b|\bcatheters?\b|\bchest\s+tubes?\b|\bdrain(?:s|age)?\b"),
     ("stable", r"\bstab(?:le|ility|ilized)\b|\bunchanged\b|\bno\s+(?:significant\s+)?(?:interval\s+)?change\b"),
     ("new", r"\bnew(?:ly)?\b"),
     ("increase", r"\bincreas\w*|\benlarg\w*|\bprogress\w*|\bgrow\w*|\blarger\b"),

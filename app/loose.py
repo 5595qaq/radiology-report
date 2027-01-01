@@ -634,7 +634,7 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
             raw = _TYPO.sub(lambda m: _TYPOS[m.group(1).lower()], raw)
             notes.append(f"第 {n} 行：已改正錯字 " + "、".join(f"{w} → {_TYPOS[w]}" for w in fixed))
         if _PIN_TAIL.search(raw):
-            notes.append(f"第 {n} 行的 pin tail 可能是 pigtail（引流管）的筆誤，目前照原文印出，請確認")
+            notes.append(f"第 {n} 行寫了 pin tail，可能是 pigtail（引流管）的筆誤；系統沒有改字，請確認")
         segments: list[str] = []
         for part in _INNER_KEY.split(" ".join(raw.split())):
             strict_part, rest = _keyed_part(n, part, found)

@@ -349,7 +349,7 @@ def test_pin_tail_is_reminded_but_not_changed(word):
     line = f"Right pleural effusion with {word}"
     interp = interpret(f"RUL nodule 5 mm\n{line}")
     assert [n for n in interp.notes if "pigtail" in n] == [
-        "第 2 行的 pin tail 可能是 pigtail（引流管）的筆誤，目前照原文印出，請確認"]
+        "第 2 行寫了 pin tail，可能是 pigtail（引流管）的筆誤；系統沒有改字，請確認"]
     assert interp.parsed.other == (" ".join(line.split()),) and interp.questions == ()
 
 
@@ -362,3 +362,9 @@ def test_pin_tail_reminder_reaches_the_report_warnings():
                                   "Pleural tail sign", "Metallic pin, tail of pancreas normal"])
 def test_other_words_are_not_reminded(line):
     assert not any("筆誤" in n for n in interpret(line).notes)
+
+
+def test_pin_tail_reminder_does_not_claim_the_text_was_printed():
+    """答「已手術切除」時病灶不印：提醒不可說已照原文印出。"""
+    notes = interpret("RUL nodule with pin tail post VATS", {"resected:1": "resected"}).notes
+    assert any("pigtail" in n for n in notes) and not any("pigtail" in n and "印出" in n for n in notes)
