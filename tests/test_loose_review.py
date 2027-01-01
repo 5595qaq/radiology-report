@@ -368,3 +368,75 @@ def test_pin_tail_reminder_does_not_claim_the_text_was_printed():
     """答「已手術切除」時病灶不印：提醒不可說已照原文印出。"""
     notes = interpret("RUL nodule with pin tail post VATS", {"resected:1": "resected"}).notes
     assert any("pigtail" in n for n in notes) and not any("pigtail" in n and "印出" in n for n in notes)
+
+
+# ---------- 「other:」與肺葉後面的「No A, B」也要檢查有或沒有 ----------
+
+@pytest.mark.parametrize("value, first, unclear", [
+    ("No cardiomegaly, atherosclerotic plaques", "No cardiomegaly.", "atherosclerotic plaques"),
+    ("No pleural effusion, T8 compression fracture", "No pleural effusion.", None),
+    ("Pleural effusion and mediastinal LAP (-)", "No mediastinal LAP.", "Pleural effusion"),
+])
+def test_other_is_checked_like_a_free_line(value, first, unclear):
+    keyed, free = interpret(f"other: {value}"), interpret(value)
+    assert (keyed.negatives, keyed.questions, keyed.parsed.other) == (free.negatives, free.questions, free.parsed.other)
+    texts = [n.text for n in keyed.negatives]
+    assert texts == [first] + ([f"[{UNCONFIRMED}: {unclear}]"] if unclear else [])
+
+
+def test_other_reaches_the_report_marked_and_not_the_impression():
+    text = report("other: No cardiomegaly, atherosclerotic plaques")
+    assert section(text, "Heart and Great Vessels") == ["No cardiomegaly.", f"[{UNCONFIRMED}: atherosclerotic plaques]"]
+    assert "plaques" not in text.split("Impression:")[1]
+
+
+LOBE_LINE = "RUL: No nodule, consolidation"
+
+
+def test_lobe_value_is_marked_with_its_lobe():
+    interp = interpret(LOBE_LINE)
+    assert len(interp.questions) == 1 and interp.questions[0].id.startswith("negative:") and interp.parsed.findings == ()
+    assert section(report(LOBE_LINE), "Lungs") == ["Right Upper Lobe: No nodule.", f"[{UNCONFIRMED}: Right Upper Lobe: consolidation]"]
+
+
+def test_lobe_value_answers():
+    key = interpret(LOBE_LINE).questions[0].id
+    everything = interpret(LOBE_LINE, {key: "all"})
+    assert [n.text for n in everything.negatives] == ["Right Upper Lobe: No nodule or consolidation."] and everything.parsed.findings == ()
+    first = interpret(LOBE_LINE, {key: "first"})
+    assert [n.text for n in first.negatives] == ["Right Upper Lobe: No nodule."]
+    assert [(f.lobes, f.items) for f in first.parsed.findings] == [(("RUL",), ("consolidation",))]
+
+
+def test_lobe_value_trailing_negation():
+    assert negative_texts("RML/RLL: nodule and consolidation (-)") == [
+        "Right Middle Lobe/Right Lower Lobe: No consolidation.", f"[{UNCONFIRMED}: Right Middle Lobe/Right Lower Lobe: nodule]"]
+
+
+def test_part_with_its_own_place_does_not_get_the_lobe():
+    line = "RUL: No nodule, left rib fracture"
+    assert negative_texts(line) == ["Right Upper Lobe: No nodule.", f"[{UNCONFIRMED}: left rib fracture]"]
+    key = interpret(line).questions[0].id
+    assert positives(line, {key: "first"}) == ["chest_wall_bones: left rib fracture"]
+
+
+def test_other_chunks_of_the_lobe_line_are_kept():
+    interp = interpret("RUL: nodule 5 mm; No cavity, consolidation")
+    assert [(f.lobes, f.items) for f in interp.parsed.findings] == [(("RUL",), ("nodule 5 mm",))] and len(interp.negatives) == 2
+
+
+@pytest.mark.parametrize("line", ["RUL: nodule 5 mm, no calcification", "LUL: GGO 4 mm, stable", "RUL: No nodule", "other: No cardiomegaly",
+                                  "RUL: No nodule or consolidation", "other: R/O TB, lymphoma"])
+def test_clear_keyed_lines_are_unchanged(line):
+    interp = interpret(line)
+    assert not any(q.id.startswith("negative:") for q in interp.questions) and not any(UNCONFIRMED in n.text for n in interp.negatives)
+    assert interp.parsed.findings or interp.parsed.other
+
+
+def test_wrong_lobe_name_is_still_an_error():
+    assert interpret("RUL/RUX: No nodule, consolidation").parsed.errors
+
+
+@pytest.mark.parametrize("line", ["No liver, bone metastases", "other: No liver, bone metastases", "No hepatic, renal mass"])
+def test_list_of_organs_is_not_cut_after_the_organ(line):
+    assert not any(n.text in ("No liver.", "No hepatic.") for n in interpret(line).negatives)

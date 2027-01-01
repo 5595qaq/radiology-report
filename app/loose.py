@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import yaml
 
@@ -505,6 +505,7 @@ class _Extracted:
     dates: list[str]
     bad_date: int | None = None                # 寫了 Comparison 但日期看不懂的行號
     rec: str | None = None
+    scoped: list[tuple[int, str, str]] = field(default_factory=list)    # 行號, 肺葉（輸入的寫法）, 看不出有還是沒有的內容
 
 
 def _extract(n: int, text: str, found: _Extracted, keyed: bool = False) -> str:
@@ -672,6 +673,17 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         negatives += found_negatives
         if rest:
             positives.append((n, key, rest))
+    for i, (n, lobe_key, segment) in enumerate(found.scoped, 1):      # RUL: No nodule, consolidation
+        lobes = "/".join(_FULL_LOBES[a].title() for a in _lobes(lobe_key))
+        number = sum(line == n for line, _, _ in found.scoped[:i])
+        found_negatives, rest = _negative_scope(n, f"{n}.lobe{number}", segment, answers, questions, notes)
+        negatives += [_in_lobe(x, lobes) for x in found_negatives]
+        for j, piece in enumerate(_split_findings(rest) if rest else []):
+            if _located(piece):
+                positives.append((n, f"{n}.lobe{number}-{j}", piece))
+            else:
+                strict_parts.append((n, f"{lobe_key}: {piece}"))
+    positives.sort(key=lambda p: p[0])
     positives = _join_lines(positives, answers, questions, notes)
     pieces: list[_Piece] = []
     for n, key, segment in positives:
@@ -699,22 +711,29 @@ def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
     m = _KEYED.match(part)
     if m and _is_keyed(m.group(1), part[m.end():]):
         key, value = m.group(1), part[m.end():].strip()
-        if key.lower() == "other":
-            return part, ""
+        if key.lower() == "other":              # 看不出有還是沒有：和直接寫發現一樣處理
+            return (None, value) if _unclear_scope(value) else (part, "")
         if key.lower() == "rec":
             return (part, "") if found.rec is None else (None, value)
         value = _extract(n, value, found, keyed=True)
         if not _lobes(key):
             return f"{key}: {value}", ""
         # LUL: GGO 4 mm, stable Bilateral bronchiectasis：後面接的是別的發現。分號後面沒有自己部位的仍屬於這個肺葉
-        own, others = [], []
+        own, others, scoped = [], [], []
+        valid = not parse_keywords(f"{key}: x").errors    # 肺葉打錯時照舊回報錯誤
         for i, chunk in enumerate(re.split(r"\s*;\s*", value)):
+            if valid and _unclear_scope(chunk) and not (i and _lobes(chunk)):
+                scoped.append((n, key, chunk))
+                continue
             if i and (_INTERPRETING.match(chunk) or not _located(chunk) and not _negative(chunk)):
                 own.append(chunk)
                 continue
             first, *rest = _split_findings(chunk if i else f"{key} {chunk}") or [""]
             own += [] if i else [first[len(key):].strip(" ,;")]
             others += ([first] if i else []) + rest
+        found.scoped += scoped
+        if scoped and not any(own):
+            return None, "; ".join(others)
         return f"{key}: {'; '.join(c for c in own if c)}", "; ".join(others)
     return None, _extract(n, part, found)
 
@@ -729,9 +748,11 @@ def _is_keyed(name: str, value: str) -> bool:
         return False
     if key in ("other", "rec"):
         return True
-    if key not in LOBES and _TRAILING_NO.fullmatch(f"{name}: {value}"):     # LAP: no
-        return False
     tokens = [t for t in re.split(r"[/,+&\s]+|\band\b", key) if t]
+    lobes_only = bool(tokens) and all(t in LOBES for t in tokens)
+    # LAP: no；RML/RLL: nodule and consolidation (-) 看不出範圍，仍算肺葉
+    if key not in LOBES and not (lobes_only and _unclear_scope(value)) and _TRAILING_NO.fullmatch(f"{name}: {value}"):
+        return False
     return bool(tokens) and (all(t in LOBES for t in tokens) or not key.isascii() or (len(tokens) == 1 and len(key) <= 4)
                              or any(t in LOBES for t in tokens) and not re.search(r"\s", key))
 
@@ -755,13 +776,36 @@ def _unconfirmed(text: str) -> Negative:
     return Negative(_where(text), f"[{UNCONFIRMED}: {' '.join(text.split()).strip(' ,.;')}]")
 
 
+def _trailing_cut(segment: str) -> tuple[str, re.Match] | None:
+    """「Pleural effusion and LAP (-)」看不出「沒有」包含幾個：（去掉 (-) 的文字, 最後一個發現前面的連接處）。"""
+    m = _TRAILING_NO.fullmatch(segment)
+    if not m:
+        return None
+    head = m.group(1)
+    joints = list(re.finditer(r"\s*,?\s+and\s+|\s*,\s*|\s*&\s*", head, _I))
+    cut = next((j for j in reversed(joints) if _has_finding(head[:j.start()]) and _has_finding(head[j.end():])), None)
+    return (head, cut) if cut and not _NEGATIVE.match(head) and not re.search(r"\bor\b", head, _I) else None
+
+
+def _unclear_scope(text: str) -> bool:
+    return any(_doubtful(s) or _trailing_cut(s) for s in (*_sentences(text), *_segments(text)))
+
+
+def _in_lobe(negative: Negative, lobes: str) -> Negative:
+    """肺葉後面的內容：印出時寫明是哪一葉；自己寫了其他部位的（left rib fracture）不加。"""
+    mark = f"[{UNCONFIRMED}: "
+    marked = negative.text.startswith(mark)
+    own = negative.text[len(mark):-1] if marked else negative.text
+    if set(negative.sections) - {LUNGS} or _lobes(own) or _side(own):
+        return negative
+    return Negative((LUNGS,), f"{mark}{lobes}: {own}]" if marked else f"{lobes}: {own}")
+
+
 def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -> tuple[list[Negative], str]:
     """（否定句, 其餘的發現）。「No A, B」沒有 or／and 時看不出 B 是有還是沒有，要問。"""
-    if m := _TRAILING_NO.fullmatch(segment):    # Pleural effusion and LAP (-)
-        head = m.group(1)
-        joints = list(re.finditer(r"\s*,?\s+and\s+|\s*,\s*|\s*&\s*", head, _I))
-        cut = next((j for j in reversed(joints) if _has_finding(head[:j.start()]) and _has_finding(head[j.end():])), None)
-        if cut and not _NEGATIVE.match(head) and not re.search(r"\bor\b", head, _I):
+    if trailing := _trailing_cut(segment):      # Pleural effusion and LAP (-)
+        head, cut = trailing
+        if cut:
             q = Question(f"negative:{key}", "choice", "最後寫的「沒有」，是指前面全部，還是只有最後一個？", (n,),
                          (("all", "全部都沒有"), ("last", "只有最後一個沒有，前面的有")))
             value = _answer(questions, q, answers)
@@ -816,6 +860,8 @@ def _doubtful(segment: str) -> re.Match | None:
         head, tail = segment[:m.start()], segment[m.end():]
         if not _names_something(head) or not _names_something(tail) or _NEGATIVE.match(tail) or _ONLY_COMMENT.fullmatch(tail):
             continue
+        if _ONLY_ORGAN.fullmatch(_NEGATIVE.sub("", head, count=1)):    # No liver, bone metastases：liver 不是一個發現
+            continue
         # 後面自己寫了部位或大小：很可能是另一個「有」的發現
         word = m.group().strip(" ,").lower()
         if word == "with" and _has_finding(tail) and not _DESCRIBING.match(tail):
@@ -830,6 +876,7 @@ def _doubtful(segment: str) -> re.Match | None:
 
 # 逗號後面只是說明或另一個部位，不是另一個發現：No pleural effusion, unchanged；No metastasis in bone, liver
 _COMMENT = r"(?:stable|unchanged|no\s+(?:interval\s+)?change|as\s+before|lungs?|bones?|liver|spleen|adrenals?|kidneys?|brain|pleura|mediastinum|chest\s+wall)"
+_ONLY_ORGAN = re.compile(rf"\s*(?:{_COMMENT}|hepatic|renal|splenic|adrenal|osseous|bony)\s*", _I)
 _ONLY_COMMENT = re.compile(rf"\s*{_COMMENT}(?:(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?{_COMMENT})*[\s.]*", _I)
 _DESCRIBING = re.compile(r"\s*(?:\w+\s+)?(?:calcifi\w*|cavit\w*|enlarg\w*|thicken\w*|fibro\w*)", _I)    # No nodule with calcification
 _DEGREE = re.compile(r"^\s*(?:(?:an?|small|tiny|minimal|mild|moderate|severe|large|trace|subtle|few|multiple|new|old|acute|chronic)\s+)*", _I)

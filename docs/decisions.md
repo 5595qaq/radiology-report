@@ -4,6 +4,7 @@
 
 | 日期 | 決定 | 原因 | 依據 |
 | --- | --- | --- | --- |
+| 2027/01/01 | `other:` 與肺葉後面的內容（`RUL: No nodule, consolidation`）也檢查有還是沒有，提問與待確認標記和直接寫發現相同。`other:` 有看不出的寫法時，整行改用直接寫發現的規則，放進對應的段落；肺葉的內容印成 `Right Upper Lobe: No nodule.` 與 `[CONFIRM PRESENT OR ABSENT: Right Upper Lobe: consolidation]`，自己寫了其他部位的不加肺葉。寫得清楚的行為不變；明寫「格式: A–E」的舊格式不檢查。補充同日待確認標記的決定 | 原本只檢查直接寫發現的方式，`other: No cardiomegaly, atherosclerotic plaques` 會照原文印進 Findings 與 Impression，沒有提問或提醒 | 使用者決定 2027/01/01 |
 | 2027/01/01 | 寬鬆輸入寫 `pin tail` 時提醒可能是 `pigtail`（引流管）的筆誤，不自動改字、不提問；LLM 把它改寫成引流管或漏掉時，逐句比對會標示 | 不像 `plaues` 這類明確的錯字，系統不能確定醫師的意思；改錯會在報告中多出一條引流管 | 使用者決定 2027/01/01 |
 | 2027/01/01 | 寬鬆輸入中看不出 B 有還是沒有的寫法（`No A, B`、`A and B (-)`），印法改清楚：沒回答時，確定沒有的照印，看不出的另起一行印成 `[CONFIRM PRESENT OR ABSENT: …]`，不再照原文印；回答都沒有時印成 `No A or B`；三個發現連寫時多一個選項「只有最後一個有」。`No A or B` 英文就是都沒有，照原文印（B 寫了大小時仍標出）。問題維持選填，不擋住報告；貼上報告檢查時，標記還在就提醒。取代 2026/12/29「寬鬆輸入」中「沒回答就照原文印」的部分 | 原文 `No cardiomegaly, atherosclerotic plaques …` 沒回答時和「都沒有」印得一樣，可能被讀成沒有斑塊而通過；醫師最後會檢查，所以標示清楚即可，不必設為必答 | 使用者決定 2027/01/01（標示文字為暫定） |
 | 2027/01/01 | 寬鬆輸入的肋膜發現（`app/loose.py`，只用規則）：(1) 沒有標點時，停在 `nodular`、`nodular enhancing` 的文字不當成一個發現的結尾，後面的 `pleural thickening` 留在同一句；(2) 一行停在 `mediastinal`、`costal` 等肋膜部位、下一行開頭是 `pleura` 時直接接成一句並提醒，不另外提問；其他斷行照舊；(3) `mediastinal pleura`、`mediastinal pleural thickening` 算肋膜，不算縱隔與淋巴結；`mediastinal and pleural metastases` 仍是兩個部位；下一行自己是完整的一項（`Pleura unremarkable`）時不接 | 原本一個肋膜增厚的發現被切成三段，分別印在肋膜、淋巴結與 Others | 使用者決定 2027/01/01 |
