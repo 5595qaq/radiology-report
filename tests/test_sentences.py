@@ -824,3 +824,30 @@ def test_negation_check_is_fast_on_very_long_text(word):
     start = perf_counter()
     negation_added((word * 5000)[:19000], ["nodule"])
     assert perf_counter() - start < 2
+
+
+# ---------- pin tail：LLM 不可自行改成引流管，也不可漏掉 ----------
+
+PIN_TAIL = "格式: A\nCMP: 2023/12/18\nother: right pleural effusion with pin tail\n"
+
+
+def pin_tail(written: str):
+    return run(PIN_TAIL, FakeLLM(reply({"O1": [(written, ["O1.1"])]}, [(written, ["O1.1"])])))
+
+
+@pytest.mark.parametrize("written", ["Right pleural effusion with a pigtail catheter in place.", "Right pleural effusion with a chest tube.",
+                                     "Right pleural effusion with a pig-tail drain."])
+def test_pin_tail_rewritten_as_a_drain_is_flagged(written):
+    result = pin_tail(written)
+    added = "出現關鍵字沒有的發現或判讀"
+    assert added in result.paragraphs[0].sentences[0].issues and added in result.impression[0].issues
+    assert any("沒有寫進句子" in w for w in result.warnings)
+
+
+def test_dropped_pin_tail_is_reported():
+    assert any("沒有寫進句子" in w for w in pin_tail("Right pleural effusion.").warnings)
+
+
+def test_kept_pin_tail_is_not_flagged():
+    result = pin_tail("Right pleural effusion with a pin tail.")
+    assert result.paragraphs[0].sentences[0].issues == () and not any("沒有寫進句子" in w for w in result.warnings)

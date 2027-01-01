@@ -35,6 +35,8 @@ NODES, BONES, ABDOMEN = "lymph_nodes", "chest_wall_bones", "upper_abdomen"
 _TYPOS: dict[str, str] = {**yaml.safe_load(CHECKS_PATH.read_text(encoding="utf-8"))["misspellings"],
                           "meduastinum": "mediastinum", "mediastium": "mediastinum", "bronchietasis": "bronchiectasis",
                           "cardiomegally": "cardiomegaly", "effussion": "effusion", "noduel": "nodule"}
+# 可能是筆誤、但不能確定：只提醒，不改字
+_PIN_TAIL = re.compile(r"\bpin[\s-]*tails?\b", _I)
 _TYPO = re.compile(r"\b(" + "|".join(map(re.escape, _TYPOS)) + r")\b", _I)
 
 _LUNG = re.compile(r"\b(?:micro)?nodul\w*|\bmass(?:es)?\b|\btumou?rs?\b|\blesions?\b|\bGG[ON]s?\b|\bground[- ]glass\b|\bconsolidat\w*"
@@ -631,6 +633,8 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         if fixed:
             raw = _TYPO.sub(lambda m: _TYPOS[m.group(1).lower()], raw)
             notes.append(f"第 {n} 行：已改正錯字 " + "、".join(f"{w} → {_TYPOS[w]}" for w in fixed))
+        if _PIN_TAIL.search(raw):
+            notes.append(f"第 {n} 行寫了 pin tail，可能是 pigtail（引流管）的筆誤；系統沒有改字，請確認")
         segments: list[str] = []
         for part in _INNER_KEY.split(" ".join(raw.split())):
             strict_part, rest = _keyed_part(n, part, found)
