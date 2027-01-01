@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import yaml
 
@@ -505,6 +505,7 @@ class _Extracted:
     dates: list[str]
     bad_date: int | None = None                # 寫了 Comparison 但日期看不懂的行號
     rec: str | None = None
+    marked: list[tuple[int, str, str]] = field(default_factory=list)    # 行號, 肺葉全名, 看不出有還是沒有的原文
 
 
 def _extract(n: int, text: str, found: _Extracted, keyed: bool = False) -> str:
@@ -672,6 +673,9 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
         negatives += found_negatives
         if rest:
             positives.append((n, key, rest))
+    for n, lobes, text in found.marked:         # RUL: No nodule, consolidation：整行原文標出
+        negatives.append(Negative((LUNGS,), f"[{UNCONFIRMED}: {lobes}: {text}]"))
+        notes.append(f"第 {n} 行肺葉後面的「沒有」看不出包含幾個發現，報告中以 [{UNCONFIRMED}: …] 標出，請把有和沒有的發現分行寫，或自行修改")
     positives = _join_lines(positives, answers, questions, notes)
     pieces: list[_Piece] = []
     for n, key, segment in positives:
@@ -694,18 +698,37 @@ def interpret(text: str, answers: dict[str, str] | None = None) -> Interpretatio
     return Interpretation(parsed, contrast, tuple(negatives), tuple(questions), tuple(notes))
 
 
+def _is_unclear(text: str) -> bool:
+    """看不出「沒有」包含幾個發現；No A or left B 英文就是都沒有（B 寫了大小時除外）。"""
+    if trailing := _trailing_cut(text):         # nodule and consolidation (-)；mass 3 cm, LAP (-) 的 mass 確定有
+        head, cut = trailing
+        return "," not in cut.group() and not _SIZE.search(head[:cut.start()])
+    joint = _doubtful(text)
+    return bool(joint) and not (joint.group().strip(" ,").lower() == "or" and not _SIZE.search(text[joint.end():]))
+
+
+def _unclear_in_lobe(value: str) -> bool:
+    """No nodule, GGO 5 mm 拆開後看得出 GGO 確定有，不算。"""
+    return any(_is_unclear(piece) for sentence in _sentences(value)
+               for piece in (_split_findings(sentence) if _NEGATIVE.match(sentence) else [sentence]))
+
+
 def _keyed_part(n: int, part: str, found: _Extracted) -> tuple[str | None, str]:
     """（舊寫法「名稱: 內容」的部分, 其餘要拆成發現的文字）"""
     m = _KEYED.match(part)
     if m and _is_keyed(m.group(1), part[m.end():]):
         key, value = m.group(1), part[m.end():].strip()
-        if key.lower() == "other":
-            return part, ""
+        if key.lower() == "other":              # 看不出有還是沒有：和直接寫發現一樣處理
+            return (None, _extract(n, _COMMENT_AFTER.sub(", ", value), found)) if _unclear_scope(value) else (part, "")
         if key.lower() == "rec":
             return (part, "") if found.rec is None else (None, value)
         value = _extract(n, value, found, keyed=True)
         if not _lobes(key):
             return f"{key}: {value}", ""
+        # RUL: No nodule, consolidation：有一句看不出就整行原文標出，不猜哪些屬於這個肺葉。肺葉打錯時照舊回報錯誤
+        if _unclear_in_lobe(value) and not parse_keywords(f"{key}: x").errors:
+            found.marked.append((n, "/".join(_FULL_LOBES[a].title() for a in _lobes(key)), value))
+            return None, ""
         # LUL: GGO 4 mm, stable Bilateral bronchiectasis：後面接的是別的發現。分號後面沒有自己部位的仍屬於這個肺葉
         own, others = [], []
         for i, chunk in enumerate(re.split(r"\s*;\s*", value)):
@@ -729,9 +752,11 @@ def _is_keyed(name: str, value: str) -> bool:
         return False
     if key in ("other", "rec"):
         return True
-    if key not in LOBES and _TRAILING_NO.fullmatch(f"{name}: {value}"):     # LAP: no
-        return False
     tokens = [t for t in re.split(r"[/,+&\s]+|\band\b", key) if t]
+    lobes_only = bool(tokens) and all(t in LOBES for t in tokens)
+    # LAP: no；RML/RLL: nodule and consolidation (-) 看不出範圍，仍算肺葉
+    if key not in LOBES and not (lobes_only and _unclear_scope(value)) and _TRAILING_NO.fullmatch(f"{name}: {value}"):
+        return False
     return bool(tokens) and (all(t in LOBES for t in tokens) or not key.isascii() or (len(tokens) == 1 and len(key) <= 4)
                              or any(t in LOBES for t in tokens) and not re.search(r"\s", key))
 
@@ -741,7 +766,7 @@ def _none_of(head: str, tail: str) -> str:
     if re.match(r"[A-Z][a-z]", tail):
         tail = tail[:1].lower() + tail[1:]
     joints = [j for j in re.finditer(r"\s*,?\s+(?:and|or|nor)\s+|\s*[,&]\s*", tail, _I)
-              if _has_finding(tail[:j.start()]) and _has_finding(tail[j.end():])]
+              if _has_finding(tail[:j.start()]) and _has_finding(tail[j.end():]) and not _INTERPRETING.match(tail[j.end():])]
     if joints:
         return f"{head}, {tail[:joints[-1].start()]} or {tail[joints[-1].end():]}"
     return f"{head} or {tail}"
@@ -755,13 +780,26 @@ def _unconfirmed(text: str) -> Negative:
     return Negative(_where(text), f"[{UNCONFIRMED}: {' '.join(text.split()).strip(' ,.;')}]")
 
 
+def _trailing_cut(segment: str) -> tuple[str, re.Match] | None:
+    """「Pleural effusion and LAP (-)」看不出「沒有」包含幾個：（去掉 (-) 的文字, 最後一個發現前面的連接處）。"""
+    m = _TRAILING_NO.fullmatch(segment)
+    if not m:
+        return None
+    head = m.group(1)
+    joints = list(re.finditer(r"\s*,?\s+and\s+|\s*,\s*|\s*&\s*", head, _I))
+    cut = next((j for j in reversed(joints) if _has_finding(head[:j.start()]) and _has_finding(head[j.end():])), None)
+    return (head, cut) if cut and not _NEGATIVE.match(head) and not re.search(r"\bor\b", head, _I) else None
+
+
+def _unclear_scope(text: str) -> bool:
+    return any(_doubtful(s) or _trailing_cut(s) for s in (*_sentences(text), *_segments(text)))
+
+
 def _negative_scope(n: int, key: str, segment: str, answers, questions, notes) -> tuple[list[Negative], str]:
     """（否定句, 其餘的發現）。「No A, B」沒有 or／and 時看不出 B 是有還是沒有，要問。"""
-    if m := _TRAILING_NO.fullmatch(segment):    # Pleural effusion and LAP (-)
-        head = m.group(1)
-        joints = list(re.finditer(r"\s*,?\s+and\s+|\s*,\s*|\s*&\s*", head, _I))
-        cut = next((j for j in reversed(joints) if _has_finding(head[:j.start()]) and _has_finding(head[j.end():])), None)
-        if cut and not _NEGATIVE.match(head) and not re.search(r"\bor\b", head, _I):
+    if trailing := _trailing_cut(segment):      # Pleural effusion and LAP (-)
+        head, cut = trailing
+        if cut:
             q = Question(f"negative:{key}", "choice", "最後寫的「沒有」，是指前面全部，還是只有最後一個？", (n,),
                          (("all", "全部都沒有"), ("last", "只有最後一個沒有，前面的有")))
             value = _answer(questions, q, answers)
@@ -816,6 +854,9 @@ def _doubtful(segment: str) -> re.Match | None:
         head, tail = segment[:m.start()], segment[m.end():]
         if not _names_something(head) or not _names_something(tail) or _NEGATIVE.match(tail) or _ONLY_COMMENT.fullmatch(tail):
             continue
+        # No liver, bone metastases：liver 不是一個發現，而且後面緊接另一個器官；No bone, 5 mm RUL nodule 照問
+        if _ONLY_ORGAN.fullmatch(_NEGATIVE.sub("", head, count=1)) and _ORGAN_FIRST.match(tail) and not (_PLACE_WORD.search(tail) or _SIZE.search(tail) or _LEVEL.search(tail)):
+            continue
         # 後面自己寫了部位或大小：很可能是另一個「有」的發現
         word = m.group().strip(" ,").lower()
         if word == "with" and _has_finding(tail) and not _DESCRIBING.match(tail):
@@ -830,6 +871,11 @@ def _doubtful(segment: str) -> re.Match | None:
 
 # 逗號後面只是說明或另一個部位，不是另一個發現：No pleural effusion, unchanged；No metastasis in bone, liver
 _COMMENT = r"(?:stable|unchanged|no\s+(?:interval\s+)?change|as\s+before|lungs?|bones?|liver|spleen|adrenals?|kidneys?|brain|pleura|mediastinum|chest\s+wall)"
+_ORGAN_NAME = rf"(?:{_COMMENT}|hepatic|renal|splenic|adrenal|osseous|bony)"
+_ONLY_ORGAN = re.compile(rf"\s*{_ORGAN_NAME}\s*", _I)
+_ORGAN_FIRST = re.compile(rf"\s*{_ORGAN_NAME}\b", _I)
+# 分號後面只有大小或 stable：接回前一個發現（前面是 (-) 時不接，否則認不出是「沒有」）
+_COMMENT_AFTER = re.compile(r"(?<![)\s])\s*;\s*(?=(?:stable|unchanged|[0-9.]+\s*(?:mm|cm))\s*(?:[;.]|$))", _I)
 _ONLY_COMMENT = re.compile(rf"\s*{_COMMENT}(?:(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?{_COMMENT})*[\s.]*", _I)
 _DESCRIBING = re.compile(r"\s*(?:\w+\s+)?(?:calcifi\w*|cavit\w*|enlarg\w*|thicken\w*|fibro\w*)", _I)    # No nodule with calcification
 _DEGREE = re.compile(r"^\s*(?:(?:an?|small|tiny|minimal|mild|moderate|severe|large|trace|subtle|few|multiple|new|old|acute|chronic)\s+)*", _I)

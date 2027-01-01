@@ -368,3 +368,98 @@ def test_pin_tail_reminder_does_not_claim_the_text_was_printed():
     """答「已手術切除」時病灶不印：提醒不可說已照原文印出。"""
     notes = interpret("RUL nodule with pin tail post VATS", {"resected:1": "resected"}).notes
     assert any("pigtail" in n for n in notes) and not any("pigtail" in n and "印出" in n for n in notes)
+
+
+# ---------- 「other:」與肺葉後面的「No A, B」也要檢查有或沒有 ----------
+
+@pytest.mark.parametrize("value, first, unclear", [
+    ("No cardiomegaly, atherosclerotic plaques", "No cardiomegaly.", "atherosclerotic plaques"),
+    ("No pleural effusion, T8 compression fracture", "No pleural effusion.", None),
+    ("Pleural effusion and mediastinal LAP (-)", "No mediastinal LAP.", "Pleural effusion"),
+])
+def test_other_is_checked_like_a_free_line(value, first, unclear):
+    keyed, free = interpret(f"other: {value}"), interpret(value)
+    assert (keyed.negatives, keyed.questions, keyed.parsed.other) == (free.negatives, free.questions, free.parsed.other)
+    texts = [n.text for n in keyed.negatives]
+    assert texts == [first] + ([f"[{UNCONFIRMED}: {unclear}]"] if unclear else [])
+
+
+def test_other_reaches_the_report_marked_and_not_the_impression():
+    text = report("other: No cardiomegaly, atherosclerotic plaques")
+    assert section(text, "Heart and Great Vessels") == ["No cardiomegaly.", f"[{UNCONFIRMED}: atherosclerotic plaques]"]
+    assert "plaques" not in text.split("Impression:")[1]
+
+
+def lobe_line(line):
+    """（各肺葉的發現, 其他發現, 否定與待確認）"""
+    i = interpret(line)
+    assert i.parsed.errors == () and not any(q.id.startswith("negative:") for q in i.questions)
+    return {"/".join(f.lobes): list(f.items) for f in i.parsed.findings}, list(i.parsed.other), [n.text for n in i.negatives]
+
+
+def mark(text, lobe="Right Upper Lobe"):
+    return f"[{UNCONFIRMED}: {lobe}: {text}]"
+
+
+@pytest.mark.parametrize("line, found, other, texts", [
+    # 看不出的整句原文標出
+    ("RUL: No nodule, consolidation", {}, [], [mark("No nodule, consolidation")]),
+    ("RML/RLL: nodule and consolidation (-)", {}, [], [mark("nodule and consolidation (-)", "Right Middle Lobe/Right Lower Lobe")]),
+    ("RUL: No nodule, pleural effusion", {}, [], [mark("No nodule, pleural effusion")]),
+    ("RUL: No nodule, consolidation, LAP", {}, [], [mark("No nodule, consolidation, LAP")]),
+    ("RUL: without nodule, consolidation", {}, [], [mark("without nodule, consolidation")]),
+    # 同一行的其他內容一起標出，不猜哪些確定有
+    ("RUL: No nodule, consolidation; suggestive of pneumonia", {}, [], [mark("No nodule, consolidation; suggestive of pneumonia")]),
+    ("RUL: No nodule, consolidation; mucus plugging", {}, [], [mark("No nodule, consolidation; mucus plugging")]),
+    ("RUL: GGO 4 mm. No nodule, consolidation", {}, [], [mark("GGO 4 mm. No nodule, consolidation")]),
+    ("RUL: No nodule, consolidation. RLL nodule 8 mm", {}, [], [mark("No nodule, consolidation. RLL nodule 8 mm")]),
+    # 寫得清楚的照舊
+    ("RUL: mass 3 cm, LAP (-)", {"RUL": ["mass 3 cm"]}, [], ["No LAP."]),
+    ("RUL: mass 3 cm, LAP (-); stable", {"RUL": ["mass 3 cm", "stable"]}, [], ["No LAP."]),
+])
+def test_unclear_lobe_line_is_marked_as_typed(line, found, other, texts):
+    found_, other_, texts_ = lobe_line(line)
+    assert (found_, other_, texts_) == (found, other, texts)
+
+
+@pytest.mark.parametrize("line", ["No bone, 5 mm RUL nodule", "No pleura, RUL nodule", "No renal, left adrenal mass", "No liver, left rib fracture"])
+def test_organ_before_a_located_finding_is_still_asked(line):
+    interp = interpret(line)
+    assert interp.parsed.findings or interp.parsed.other or [q.id for q in interp.questions] == ["negative:1"]
+
+
+def test_comment_on_an_unclear_other_line_stays_with_its_finding():
+    interp = interpret("other: No pleural effusion, left rib fracture; stable")
+    assert interp.parsed.other == () and interp.negatives[1].text == f"[{UNCONFIRMED}: left rib fracture, stable]"
+
+
+def test_marked_lobe_text_in_the_report():
+    from app.report_checks import check_report
+    result = draft("non-contrast\nRUL: No nodule, consolidation\nS/P LUL lobectomy")
+    assert mark("No nodule, consolidation") in section(result.text, "Lungs")
+    assert "consolidation" not in result.text.split("Impression:")[1]
+    assert any("分行寫" in w for w in result.warnings)
+    messages = [i.message for i in check_report(result.text)]
+    assert any("待確認" in m for m in messages) and not any("段落標題" in m for m in messages)
+
+
+def test_comparison_and_technique_on_an_unclear_other_line_are_read():
+    interp = interpret("other: No cardiomegaly, atherosclerotic plaques. Comparison 2026/01/01")
+    assert interp.parsed.cmp_date == "2026/01/01" and interp.parsed.other == ()
+
+
+@pytest.mark.parametrize("line", ["RUL: nodule 5 mm, no calcification", "LUL: GGO 4 mm, stable", "RUL: No nodule", "other: No cardiomegaly",
+                                  "RUL: No nodule or consolidation", "other: R/O TB, lymphoma"])
+def test_clear_keyed_lines_are_unchanged(line):
+    interp = interpret(line)
+    assert not any(q.id.startswith("negative:") for q in interp.questions) and not any(UNCONFIRMED in n.text for n in interp.negatives)
+    assert interp.parsed.findings or interp.parsed.other
+
+
+def test_wrong_lobe_name_is_still_an_error():
+    assert interpret("RUL/RUX: No nodule, consolidation").parsed.errors
+
+
+@pytest.mark.parametrize("line", ["No liver, bone metastases", "other: No liver, bone metastases", "No hepatic, renal mass"])
+def test_list_of_organs_is_not_cut_after_the_organ(line):
+    assert not any(n.text in ("No liver.", "No hepatic.") for n in interpret(line).negatives)
