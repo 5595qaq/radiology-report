@@ -86,7 +86,7 @@ Mac mini 不能上網時，先在別台電腦準備好，用 USB 帶進來：更
 2. 建立資料夾：`mkdir -p ~/radiology-report/logs`
 3. 解壓更新包到暫存位置，以 Python 3.11 執行其中的更新程式（`V` 換成實際版本；後面的步驟也會用到，請在同一個終端機視窗執行）：
    ```
-   V=0.3.1
+   V=0.4.0
    cd ~/Downloads && unzip radiology-report-$V-darwin-arm64.zip
    python3.11 radiology-report-$V/src/deploy/update.py --bundle radiology-report-$V-darwin-arm64.zip
    ```
@@ -131,7 +131,7 @@ Mac mini 不能上網時，先在別台電腦準備好，用 USB 帶進來：更
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.radiology-report.plist
    curl http://127.0.0.1:8000/health
    ```
-   看到 `{"status":"ok","version":"0.3.1"}`（版本號與安裝的相同）表示服務已啟動；剛啟動時連不上，等幾秒再試。
+   看到 `{"status":"ok","version":"0.4.0"}`（版本號與安裝的相同）表示服務已啟動；剛啟動時連不上，等幾秒再試。
 6. 照下面「連線網址與 HTTPS」設定名稱與憑證。完成前醫師電腦用 http 連線，內容在院內網路上是明文，只能輸入虛構資料。
 7. 驗收：
    - 重開機一次，確認網頁打得開，而且 AI 能寫出異常句。
